@@ -1,0 +1,48 @@
+<?xml version="1.0"?>
+<!--
+  SAS Aerospace - APC 13x6.5 Pusher Propeller Model
+  Confirmed geometry: 13.0 in diameter, 6.5 in pitch, 2 blades (APC 13x6.5)
+  Static CT0 = 0.0953 and CP0 = 0.0438 calibrated directly from 4S (14.8 V) bench table:
+    9230 RPM -> 3350 gf (32.85 N) thrust, 935.4 W elec (~767 W shaft)
+  [ASSUMPTION] Dynamic advance-ratio J > 0 curves based on APC Thin Electric 13x6.5E wind-tunnel trends
+  (zero-thrust advance ratio J0 ~ 0.68 due to cambered blade section).
+-->
+<propeller name="apc_13x6_5">
+  <ixx unit="SLUG*FT2">0.00085</ixx> <!-- [ASSUMPTION] Rotor+spinner+prop inertia (spools 0->9230 RPM in ~0.4s @ 200 Hz) -->
+  <diameter unit="IN">13.0</diameter>
+  <numblades>2</numblades>
+  <gearratio>1.0</gearratio>
+  <p_factor>0.0</p_factor>
+
+  <!-- Thrust coefficient CT vs advance ratio J = V / (n * D) -->
+  <table name="C_THRUST" type="internal">
+    <tableData>
+      0.00   0.0953
+      0.10   0.0905
+      0.20   0.0830
+      0.30   0.0725
+      0.40   0.0585
+      0.50   0.0415
+      0.60   0.0210
+      0.68   0.0000
+      0.75  -0.0180
+      0.90  -0.0550
+    </tableData>
+  </table>
+
+  <!-- Power coefficient CP vs advance ratio J = V / (n * D) -->
+  <table name="C_POWER" type="internal">
+    <tableData>
+      0.00   0.0438
+      0.10   0.0432
+      0.20   0.0418
+      0.30   0.0392
+      0.40   0.0352
+      0.50   0.0294
+      0.60   0.0212
+      0.68   0.0120
+      0.75   0.0050
+      0.90  -0.0100
+    </tableData>
+  </table>
+</propeller>

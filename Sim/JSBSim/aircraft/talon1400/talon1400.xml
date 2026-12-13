@@ -1,0 +1,632 @@
+<?xml version="1.0"?>
+<!--
+  SAS Aerospace - Talon 1400 Fixed-Wing UAV (6-DoF JSBSim Flight Dynamics Model)
+  Compatible with standalone JSBSim and ArduPlane SITL (-f jsbsim:talon1400).
+
+  CONFIRMED PARAMETERS (Ucus Dinamigi Veri Envanteri - Mevcut Veriler):
+    - Wingspan: 1305 mm (4.2815 ft)
+    - Wing Area: 27.5 dm^2 = 0.275 m^2 (2.9601 ft^2)
+    - Length: 830 mm (32.68 in)
+    - Root Chord: 240 mm; MAC: 211 mm (0.6923 ft)
+    - CG: 63 mm aft of wing leading edge (~29.9% MAC)
+    - Optimal Cruise Speed: 55-65 km/h (15.3-18.1 m/s)
+    - Wing Loading Envelope: 54-120 g/dm^2 (80.0 g/dm^2 at 2200 g)
+    - Airfoil: Eppler E205; V-tail; Rear pusher; Catapult launch
+    - Camera: Sony IMX477, 4056 x 3040, f/2.2
+
+  NEEDS VERIFICATION PARAMETERS (explicitly tagged [NEEDS_VERIFICATION]):
+    - AUW: 2200 g = 2.20 kg (4.8502 lb) [old airframe AUW was 3228 g]
+    - Aspect Ratio: 6.3 (geometric b^2/S = 6.193)
+    - CLmax ~ 1.20, Stall angle ~ 15 deg (0.262 rad), Stall speed ref 11.1 m/s
+    - Cruise ref 18.2 m/s, Dive speed envelope 25-30 m/s, Target load factor 1.93 g
+    - Propulsion bench test: 143 g motor + APC 13x6.5 4S (3350 gf @ 9230 RPM);
+      old motor ref X3520 KV780 / 3220 g static thrust
+
+  PROVISIONAL / MISSING PARAMETERS (explicitly tagged [ASSUMPTION] below):
+    - Moments of inertia (Ixx, Iyy, Izz, Ixz) estimated from geometry + Ek 3.1.1 mass layout
+    - Full-aircraft CL, CD, Cm and stability derivatives (Eppler E205 Re ~ 2.3e5 baseline)
+    - Current mass breakdown table & battery assumption: Leopard Power 10000 mAh 14.8V 4S 25C LiPo
+    - CG reference axis datum, V-tail geometry, control surface deflection limits (+/- 15 deg)
+    - Servo speed/latency and catapult rail speed, acceleration, launch angle profile
+-->
+<fdm_config name="talon1400" version="2.0" release="ALPHA"
+   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+   xsi:noNamespaceSchemaLocation="http://jsbsim.sourceforge.net/JSBSim.xsd">
+
+  <fileheader>
+    <author>SAS Aerospace Simulation Team</author>
+    <filecreationdate>2026-11-25</filecreationdate>
+    <version>0.1-baseline</version>
+    <description>Talon 1400 6-DoF JSBSim FDM (Eppler E205, V-tail, APC 13x6.5 4S pusher, catapult launch)</description>
+  </fileheader>
+
+  <!-- Structural frame origin at nose tip: X aft (in), Y right (in), Z up (in) -->
+  <metrics>
+    <wingarea  unit="FT2">2.9601</wingarea>   <!-- 27.5 dm^2 = 0.275 m^2 (confirmed) -->
+    <wingspan  unit="FT">4.2815</wingspan>    <!-- 1305 mm (confirmed) -->
+    <wing_incidence unit="DEG">2.0</wing_incidence> <!-- [ASSUMPTION] -->
+    <chord     unit="FT">0.6923</chord>       <!-- MAC 211 mm (confirmed) -->
+    <htailarea unit="FT2">0.500</htailarea>   <!-- [ASSUMPTION] V-tail projected H area -->
+    <htailarm  unit="FT">1.542</htailarm>     <!-- [ASSUMPTION] ~470 mm CG to tail AC -->
+    <vtailarea unit="FT2">0.320</vtailarea>   <!-- [ASSUMPTION] V-tail projected V area -->
+    <vtailarm  unit="FT">1.542</vtailarm>     <!-- [ASSUMPTION] ~470 mm CG to tail AC -->
+    <location name="AERORP" unit="IN">
+      <!-- Wing LE at ~270 mm (10.63 in) + 63 mm CG (2.48 in) = 333 mm (13.11 in) -->
+      <x>13.11</x>
+      <y>0.0</y>
+      <z>0.0</z>
+    </location>
+    <location name="EYEPOINT" unit="IN">
+      <!-- Nose IMX477 camera at nose tip [ASSUMPTION until physical measurement] -->
+      <x>0.0</x>
+      <y>0.0</y>
+      <z>0.0</z>
+    </location>
+    <location name="VRP" unit="IN">
+      <x>13.11</x>
+      <y>0.0</y>
+      <z>0.0</z>
+    </location>
+  </metrics>
+
+  <!-- Total AUW = 2200 g = 4.8502 lb (confirmed); inertias [ASSUMPTION] -->
+  <mass_balance>
+    <ixx unit="SLUG*FT2">0.0627</ixx>  <!-- [ASSUMPTION] 0.085 kg*m^2 -->
+    <iyy unit="SLUG*FT2">0.0502</iyy>  <!-- [ASSUMPTION] 0.068 kg*m^2 -->
+    <izz unit="SLUG*FT2">0.1018</izz>  <!-- [ASSUMPTION] 0.138 kg*m^2 -->
+    <ixy unit="SLUG*FT2">0.0</ixy>
+    <ixz unit="SLUG*FT2">0.0030</ixz>  <!-- [ASSUMPTION] 0.004 kg*m^2 -->
+    <iyz unit="SLUG*FT2">0.0</iyz>
+
+    <!-- Airframe + avionics + motor (143g) + servos = 1350 g (2.9762 lb) [ASSUMPTION breakdown] -->
+    <emptywt unit="LBS">2.9762</emptywt>
+    <location name="CG" unit="IN">
+      <x>15.35</x>   <!-- Aft of battery so combined CG lands at exact 13.11 in (63 mm aft of LE) -->
+      <y>0.0</y>
+      <z>0.0</z>
+    </location>
+
+    <!-- [ASSUMPTION] Leopard Power 10000 mAh 4S 14.8V LiPo (~850 g = 1.8740 lb) in forward bay -->
+    <!-- Combined AUW = 2.9762 + 1.8740 = 4.8502 lb (2200.0 g exact); Combined X_CG = 13.11 in exact -->
+    <pointmass name="LiPo_4S_Battery">
+      <weight unit="LBS">1.8740</weight>
+      <location name="POINTMASS" unit="IN">
+        <x>9.55</x>
+        <y>0.0</y>
+        <z>-0.4</z>
+      </location>
+    </pointmass>
+  </mass_balance>
+
+  <!-- Belly & wingtip contact points for ground / catapult cradle -->
+  <ground_reactions>
+    <contact type="BOGEY" name="NOSE_SKID">
+      <location unit="IN">
+        <x>6.0</x>
+        <y>0.0</y>
+        <z>-4.0</z>
+      </location>
+      <static_friction>0.35</static_friction>
+      <dynamic_friction>0.25</dynamic_friction>
+      <rolling_friction>0.05</rolling_friction>
+      <spring_coeff unit="LBS/FT">120.0</spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC">25.0</damping_coeff>
+      <max_steer unit="DEG">0.0</max_steer>
+      <brake_group>NONE</brake_group>
+      <retractable>0</retractable>
+    </contact>
+    <contact type="BOGEY" name="MAIN_SKID_L">
+      <location unit="IN">
+        <x>17.0</x>
+        <y>-4.0</y>
+        <z>-4.0</z>
+      </location>
+      <static_friction>0.35</static_friction>
+      <dynamic_friction>0.25</dynamic_friction>
+      <rolling_friction>0.05</rolling_friction>
+      <spring_coeff unit="LBS/FT">120.0</spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC">25.0</damping_coeff>
+      <max_steer unit="DEG">0.0</max_steer>
+      <brake_group>NONE</brake_group>
+      <retractable>0</retractable>
+    </contact>
+    <contact type="BOGEY" name="MAIN_SKID_R">
+      <location unit="IN">
+        <x>17.0</x>
+        <y>4.0</y>
+        <z>-4.0</z>
+      </location>
+      <static_friction>0.35</static_friction>
+      <dynamic_friction>0.25</dynamic_friction>
+      <rolling_friction>0.05</rolling_friction>
+      <spring_coeff unit="LBS/FT">120.0</spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC">25.0</damping_coeff>
+      <max_steer unit="DEG">0.0</max_steer>
+      <brake_group>NONE</brake_group>
+      <retractable>0</retractable>
+    </contact>
+    <contact type="STRUCTURE" name="WINGTIP_L">
+      <location unit="IN">
+        <x>15.0</x>
+        <y>-25.69</y>
+        <z>1.0</z>
+      </location>
+      <static_friction>0.5</static_friction>
+      <dynamic_friction>0.4</dynamic_friction>
+      <spring_coeff unit="LBS/FT">80.0</spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC">15.0</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="WINGTIP_R">
+      <location unit="IN">
+        <x>15.0</x>
+        <y>25.69</y>
+        <z>1.0</z>
+      </location>
+      <static_friction>0.5</static_friction>
+      <dynamic_friction>0.4</dynamic_friction>
+      <spring_coeff unit="LBS/FT">80.0</spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC">15.0</damping_coeff>
+    </contact>
+  </ground_reactions>
+
+  <!-- Rear pusher electric motor + APC 13x6.5 propeller at tail (830 mm = 32.68 in) -->
+  <propulsion>
+    <engine file="talon_electric_4s">
+      <thruster file="apc_13x6_5">
+        <location unit="IN">
+          <x>32.68</x>
+          <y>0.0</y>
+          <z>0.0</z>
+        </location>
+        <orient unit="DEG">
+          <pitch>0.0</pitch>
+          <roll>0.0</roll>
+          <yaw>0.0</yaw>
+        </orient>
+      </thruster>
+    </engine>
+  </propulsion>
+
+  <!-- Catapult / Hand-Launch External Force (applied at CG along body +X while on rail) -->
+  <external_reactions>
+    <force name="catapult" frame="BODY">
+      <location unit="IN">
+        <x>13.11</x>
+        <y>0.0</y>
+        <z>0.0</z>
+      </location>
+      <direction>
+        <x>1.0</x>
+        <y>0.0</y>
+        <z>0.0</z>
+      </direction>
+    </force>
+  </external_reactions>
+
+  <!-- Flight Control System: Ailerons + V-Tail Mixer (+/- 15 deg [ASSUMPTION]) + Catapult Driver -->
+  <flight_control name="FCS: talon1400">
+
+    <property value="0.0">fcs/catapult-force-lbs</property>
+
+    <channel name="Catapult">
+      <pure_gain name="Catapult Force Output">
+        <input>fcs/catapult-force-lbs</input>
+        <gain>1.0</gain>
+        <output>external_reactions/catapult/magnitude</output>
+      </pure_gain>
+    </channel>
+
+    <!-- Brushless ESC throttle soft-start lag (prevents JSBSim FGElectric step-0 omega=0 torque spike) -->
+    <channel name="Throttle">
+      <lag_filter name="ESC Throttle Lag">
+        <input>fcs/throttle-cmd-norm</input>
+        <c1>20.0</c1>
+        <output>fcs/throttle-pos-norm</output>
+      </lag_filter>
+    </channel>
+
+    <channel name="Pitch">
+      <summer name="Pitch Trim Sum">
+        <input>fcs/elevator-cmd-norm</input>
+        <input>fcs/pitch-trim-cmd-norm</input>
+        <clipto>
+          <min>-1.0</min>
+          <max>1.0</max>
+        </clipto>
+      </summer>
+      <aerosurface_scale name="Elevator Control">
+        <input>fcs/pitch-trim-sum</input>
+        <range>
+          <min>-0.2618</min>  <!-- -15 deg [ASSUMPTION] -->
+          <max> 0.2618</max>  <!-- +15 deg [ASSUMPTION] -->
+        </range>
+        <output>fcs/elevator-pos-rad</output>
+      </aerosurface_scale>
+      <aerosurface_scale name="Elevator Normalization">
+        <input>fcs/elevator-pos-rad</input>
+        <domain>
+          <min>-0.2618</min>
+          <max> 0.2618</max>
+        </domain>
+        <range>
+          <min>-1.0</min>
+          <max> 1.0</max>
+        </range>
+        <output>fcs/elevator-pos-norm</output>
+      </aerosurface_scale>
+    </channel>
+
+    <channel name="Roll">
+      <summer name="Roll Trim Sum">
+        <input>fcs/aileron-cmd-norm</input>
+        <input>fcs/roll-trim-cmd-norm</input>
+        <clipto>
+          <min>-1.0</min>
+          <max>1.0</max>
+        </clipto>
+      </summer>
+      <aerosurface_scale name="Left Aileron Control">
+        <input>fcs/roll-trim-sum</input>
+        <range>
+          <min>-0.2618</min>  <!-- +/- 15 deg [ASSUMPTION] -->
+          <max> 0.2618</max>
+        </range>
+        <output>fcs/left-aileron-pos-rad</output>
+      </aerosurface_scale>
+      <aerosurface_scale name="Right Aileron Control">
+        <input>-fcs/roll-trim-sum</input>
+        <range>
+          <min>-0.2618</min>
+          <max> 0.2618</max>
+        </range>
+        <output>fcs/right-aileron-pos-rad</output>
+      </aerosurface_scale>
+      <aerosurface_scale name="Aileron Normalization">
+        <input>fcs/left-aileron-pos-rad</input>
+        <domain>
+          <min>-0.2618</min>
+          <max> 0.2618</max>
+        </domain>
+        <range>
+          <min>-1.0</min>
+          <max> 1.0</max>
+        </range>
+        <output>fcs/left-aileron-pos-norm</output>
+      </aerosurface_scale>
+    </channel>
+
+    <channel name="Yaw">
+      <summer name="Yaw Trim Sum">
+        <input>fcs/rudder-cmd-norm</input>
+        <input>fcs/yaw-trim-cmd-norm</input>
+        <clipto>
+          <min>-1.0</min>
+          <max>1.0</max>
+        </clipto>
+      </summer>
+      <aerosurface_scale name="Rudder Control">
+        <input>fcs/yaw-trim-sum</input>
+        <range>
+          <min>-0.2618</min>  <!-- +/- 15 deg [ASSUMPTION] -->
+          <max> 0.2618</max>
+        </range>
+        <output>fcs/rudder-pos-rad</output>
+      </aerosurface_scale>
+      <aerosurface_scale name="Rudder Normalization">
+        <input>fcs/rudder-pos-rad</input>
+        <domain>
+          <min>-0.2618</min>
+          <max> 0.2618</max>
+        </domain>
+        <range>
+          <min>-1.0</min>
+          <max> 1.0</max>
+        </range>
+        <output>fcs/rudder-pos-norm</output>
+      </aerosurface_scale>
+    </channel>
+
+    <!-- Physical V-Tail Ruddervator Mix (exposed for Unreal Engine hinge animation) -->
+    <channel name="VTailMixer">
+      <summer name="VTail Left Mix">
+        <input>fcs/elevator-pos-norm</input>
+        <input>fcs/rudder-pos-norm</input>
+        <clipto>
+          <min>-1.0</min>
+          <max> 1.0</max>
+        </clipto>
+        <output>fcs/vtail-left-norm</output>
+      </summer>
+      <summer name="VTail Right Mix">
+        <input>fcs/elevator-pos-norm</input>
+        <input>-fcs/rudder-pos-norm</input>
+        <clipto>
+          <min>-1.0</min>
+          <max> 1.0</max>
+        </clipto>
+        <output>fcs/vtail-right-norm</output>
+      </summer>
+    </channel>
+
+  </flight_control>
+
+  <!--
+    Aerodynamics: Eppler E205 finite wing (AR = 6.3, S = 0.275 m^2) + V-tail
+    [ASSUMPTION] Analytical low-Re (Re ~ 2.3e5) baseline until XFLR5/AVL/flight-test ID replaces tables.
+  -->
+  <aerodynamics>
+
+    <axis name="LIFT">
+      <!-- Eppler E205 finite-wing CL(alpha): CLmax ~ 1.20 at stall ~ 15 deg (0.262 rad) [NEEDS_VERIFICATION / ASSUMPTION] -->
+      <function name="aero/force/Lift_alpha">
+        <description>Lift due to angle of attack (Eppler E205, CLmax=1.20 @ 15 deg [NEEDS_VERIFICATION])</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <table>
+            <independentVar lookup="row">aero/alpha-rad</independentVar>
+            <tableData>
+              -0.350  -0.84
+              -0.262  -0.76
+              -0.175  -0.46
+              -0.087  -0.07
+              -0.073   0.00
+               0.000   0.33
+               0.035   0.48
+               0.087   0.70
+               0.140   0.91
+               0.192   1.08
+               0.227   1.16
+               0.262   1.20
+               0.297   1.06
+               0.349   0.88
+               0.436   0.76
+               0.600   0.68
+            </tableData>
+          </table>
+        </product>
+      </function>
+
+      <function name="aero/force/Lift_elevator">
+        <description>Lift due to V-tail elevator deflection [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>fcs/elevator-pos-rad</property>
+          <value>0.32</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="DRAG">
+      <!-- Parasitic + Eppler E205 profile + post-stall drag [ASSUMPTION] -->
+      <function name="aero/force/Drag_basic">
+        <description>Zero-lift and profile drag vs alpha [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <table>
+            <independentVar lookup="row">aero/alpha-rad</independentVar>
+            <tableData>
+              -0.350   0.260
+              -0.200   0.095
+              -0.087   0.044
+               0.000   0.036
+               0.035   0.037
+               0.087   0.044
+               0.140   0.058
+               0.192   0.082
+               0.227   0.115
+               0.262   0.185
+               0.350   0.320
+               0.600   0.550
+            </tableData>
+          </table>
+        </product>
+      </function>
+
+      <function name="aero/force/Drag_induced">
+        <description>Induced drag k*CL^2, k = 1/(pi*AR*e) = 0.0632 [ASSUMPTION e=0.80]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>aero/cl-squared</property>
+          <value>0.0632</value>
+        </product>
+      </function>
+
+      <function name="aero/force/Drag_beta">
+        <description>Drag due to sideslip [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <table>
+            <independentVar lookup="row">aero/beta-rad</independentVar>
+            <tableData>
+              -0.50   0.080
+              -0.25   0.025
+               0.00   0.000
+               0.25   0.025
+               0.50   0.080
+            </tableData>
+          </table>
+        </product>
+      </function>
+
+      <function name="aero/force/Drag_elevator">
+        <description>Trim drag due to elevator [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <abs><property>fcs/elevator-pos-norm</property></abs>
+          <value>0.014</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="SIDE">
+      <function name="aero/force/Side_beta">
+        <description>Side force due to sideslip [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>aero/beta-rad</property>
+          <value>-0.42</value>
+        </product>
+      </function>
+      <function name="aero/force/Side_rudder">
+        <description>Side force due to V-tail rudder [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>fcs/rudder-pos-rad</property>
+          <value>0.14</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="ROLL">
+      <function name="aero/moment/Roll_beta">
+        <description>Dihedral effect Cl_beta [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/beta-rad</property>
+          <value>-0.065</value>
+        </product>
+      </function>
+      <function name="aero/moment/Roll_damp">
+        <description>Roll damping Cl_p [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/bi2vel</property>
+          <property>velocities/p-aero-rad_sec</property>
+          <value>-0.46</value>
+        </product>
+      </function>
+      <function name="aero/moment/Roll_yaw">
+        <description>Roll due to yaw rate Cl_r [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/bi2vel</property>
+          <property>velocities/r-aero-rad_sec</property>
+          <value>0.11</value>
+        </product>
+      </function>
+      <function name="aero/moment/Roll_aileron">
+        <description>Roll moment due to aileron Cl_da [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>fcs/left-aileron-pos-rad</property>
+          <value>0.19</value>
+        </product>
+      </function>
+      <function name="aero/moment/Roll_rudder">
+        <description>Roll due to V-tail rudder [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>fcs/rudder-pos-rad</property>
+          <value>0.012</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="PITCH">
+      <function name="aero/moment/Pitch_zero">
+        <description>Zero-alpha pitching moment Cm0 (trimmed near 60 km/h cruise [ASSUMPTION])</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <value>0.015</value>
+        </product>
+      </function>
+      <function name="aero/moment/Pitch_alpha">
+        <description>Pitch static stability Cm_alpha (~11% static margin at CG=63mm [ASSUMPTION])</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <property>aero/alpha-rad</property>
+          <value>-0.52</value>
+        </product>
+      </function>
+      <function name="aero/moment/Pitch_elevator">
+        <description>Pitch control authority Cm_de (negative = nose down for +TE down [ASSUMPTION])</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <property>fcs/elevator-pos-rad</property>
+          <value>-0.88</value>
+        </product>
+      </function>
+      <function name="aero/moment/Pitch_damp">
+        <description>Combined pitch damping Cm_q + Cm_alphadot (avoids explicit alphadot algebraic loop on small UAV) [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <property>aero/ci2vel</property>
+          <property>velocities/q-aero-rad_sec</property>
+          <value>-12.5</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="YAW">
+      <function name="aero/moment/Yaw_beta">
+        <description>Weathercock stability Cn_beta (V-tail [ASSUMPTION])</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/beta-rad</property>
+          <value>0.085</value>
+        </product>
+      </function>
+      <function name="aero/moment/Yaw_damp">
+        <description>Yaw damping Cn_r [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/bi2vel</property>
+          <property>velocities/r-aero-rad_sec</property>
+          <value>-0.14</value>
+        </product>
+      </function>
+      <function name="aero/moment/Yaw_rudder">
+        <description>Yaw moment due to V-tail rudder Cn_dr [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>fcs/rudder-pos-rad</property>
+          <value>-0.075</value>
+        </product>
+      </function>
+      <function name="aero/moment/Yaw_aileron">
+        <description>Adverse yaw Cn_da [ASSUMPTION]</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>fcs/left-aileron-pos-rad</property>
+          <value>-0.012</value>
+        </product>
+      </function>
+    </axis>
+
+  </aerodynamics>
+
+</fdm_config>

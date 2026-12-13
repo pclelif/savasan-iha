@@ -1,0 +1,51 @@
+{
+  "generated_utc": "2026-12-02T09:58:36.915244+00:00",
+  "jsbsim_version": "1.3.3",
+  "dt_s": 0.005,
+  "rate_hz": 200,
+  "aircraft": "talon1400",
+  "assumptions_notice": "Aerodynamic derivatives, moments of inertia, 4S 10000mAh LiPo estimate, catapult rail impulse, and +/-15 deg servo limits are tagged [ASSUMPTION] pending physical CAD/XFLR5/flight-test validation.",
+  "test_1_propulsion_bench": {
+    "max_rpm_sim": 9215.0,
+    "max_rpm_bench": 9230,
+    "rpm_err_pct": -0.16,
+    "max_thrust_gf_sim": 3337.3,
+    "max_thrust_gf_bench": 3350,
+    "thrust_err_pct": -0.38,
+    "max_tw_ratio": 1.52,
+    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_1_propulsion_validation.png"
+  },
+  "test_2_catapult_cruise_calm": {
+    "catapult_peak_nx_g": 6.44,
+    "release_speed_mps": 15.62,
+    "min_agl_after_launch_m": 2.0,
+    "cruise_mean_alt_m": 53.21,
+    "cruise_mean_speed_kmh": 62.8,
+    "cruise_mean_alpha_deg": 1.22,
+    "cruise_mean_throttle_pct": 8.0,
+    "cruise_mean_rpm": 5194.0,
+    "cruise_mean_nz_g": 1.001,
+    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/catapult_cruise_calm.csv",
+    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_2_catapult_cruise.png"
+  },
+  "test_2b_catapult_cruise_crosswind_4mps": {
+    "min_agl_after_launch_m": 2.0,
+    "cruise_mean_speed_kmh": 62.8,
+    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/catapult_cruise_crosswind4mps.csv"
+  },
+  "test_3_gforce_maneuver": {
+    "turn_60deg_mean_nz_g": 1.76,
+    "turn_60deg_max_roll_deg": 58.3,
+    "pullup_peak_nz_g": 2.67,
+    "pullup_peak_alpha_deg": 4.95,
+    "min_speed_kmh": 61.0,
+    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/gforce_maneuver.csv",
+    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_3_gforce_maneuver.png"
+  },
+  "test_4_repeatability": {
+    "seed": 42,
+    "runs_compared": 2,
+    "max_abs_delta_all_channels": 0.0,
+    "passed": true
+  }
+}

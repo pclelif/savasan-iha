@@ -1,0 +1,30 @@
+# Auto-detect text files and keep consistent line endings across macOS & Windows
+* text=auto
+
+# Keep shell scripts LF so Windows edits never break macOS/Linux execution
+*.sh text eol=lf
+*.bat text eol=crlf
+
+# Source, config, and docs
+*.py text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.cs text eol=lf
+*.xml text eol=lf
+*.ini text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.csv text eol=lf
+*.uproject text eol=lf
+*.uplugin text eol=lf
+
+# Unreal Engine & media binaries (never alter line endings or text-merge)
+*.uasset binary
+*.umap binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.docx binary

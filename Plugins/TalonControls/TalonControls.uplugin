@@ -1,0 +1,16 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "Talon Controls",
+	"Description": "Keyboard and API control for the Talon 1400 test aircraft.",
+	"Category": "Simulation",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "TalonControls",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

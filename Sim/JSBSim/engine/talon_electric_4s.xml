@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!--
+  SAS Aerospace - Talon 1400 Electric Propulsion Model
+  Calibrated to 4S (14.8 V) bench dynamometer table with APC 13x6.5 propeller:
+    - Motor mass: 143 g (confirmed from bench sheet)
+    - Battery: [ASSUMPTION] Leopard Power 10000 mAh 14.8V 4S 25C LiPo
+    - Peak bench electrical power: 935.36 W @ 63.2 A, 9230 RPM, 3350 gf static thrust
+    - [ASSUMPTION] Motor+ESC mechanical efficiency ~82% at full load -> 767 W = 1.029 HP shaft power
+-->
+<electric_engine name="talon_electric_4s">
+  <power unit="WATTS">770.0</power>
+</electric_engine>

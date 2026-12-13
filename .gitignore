@@ -1,0 +1,32 @@
+# Unreal Engine generated directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+Content/Developers/
+
+# IDE & project files
+.vs/
+.vscode/
+.idea/
+*.sln
+*.vcxproj*
+*.xcodeproj/
+*.xcworkspace/
+*.VC.db
+*.opensdf
+*.sdf
+
+# Python
+Sim/.venv/
+**/__pycache__/
+*.py[cod]
+
+# OS metadata & transfer archives
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.zip
