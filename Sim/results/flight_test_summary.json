@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-02T09:58:36.915244+00:00",
+  "generated_utc": "2026-12-13T10:58:22.409651+00:00",
   "jsbsim_version": "1.3.3",
   "dt_s": 0.005,
   "rate_hz": 200,
@@ -13,7 +13,7 @@
     "max_thrust_gf_bench": 3350,
     "thrust_err_pct": -0.38,
     "max_tw_ratio": 1.52,
-    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_1_propulsion_validation.png"
+    "plot": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\plot_1_propulsion_validation.png"
   },
   "test_2_catapult_cruise_calm": {
     "catapult_peak_nx_g": 6.44,
@@ -25,13 +25,13 @@
     "cruise_mean_throttle_pct": 8.0,
     "cruise_mean_rpm": 5194.0,
     "cruise_mean_nz_g": 1.001,
-    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/catapult_cruise_calm.csv",
-    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_2_catapult_cruise.png"
+    "csv": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\catapult_cruise_calm.csv",
+    "plot": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\plot_2_catapult_cruise.png"
   },
   "test_2b_catapult_cruise_crosswind_4mps": {
     "min_agl_after_launch_m": 2.0,
     "cruise_mean_speed_kmh": 62.8,
-    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/catapult_cruise_crosswind4mps.csv"
+    "csv": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\catapult_cruise_crosswind4mps.csv"
   },
   "test_3_gforce_maneuver": {
     "turn_60deg_mean_nz_g": 1.76,
@@ -39,8 +39,8 @@
     "pullup_peak_nz_g": 2.67,
     "pullup_peak_alpha_deg": 4.95,
     "min_speed_kmh": 61.0,
-    "csv": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/gforce_maneuver.csv",
-    "plot": "/Users/elif/Documents/Unreal Projects/SavasanIHA_SimEngine/Sim/results/plot_3_gforce_maneuver.png"
+    "csv": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\gforce_maneuver.csv",
+    "plot": "C:\\Users\\SAS2027\\Documents\\GitHub\\savasan-iha\\Sim\\results\\plot_3_gforce_maneuver.png"
   },
   "test_4_repeatability": {
     "seed": 42,
