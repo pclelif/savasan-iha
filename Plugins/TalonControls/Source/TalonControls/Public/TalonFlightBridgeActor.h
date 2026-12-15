@@ -99,6 +99,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|FlightBridge") void ResetToStandbyPose();
 	UFUNCTION(BlueprintPure, Category="Talon|FlightBridge") bool IsBridgeConnected() const { return bBridgeConnected; }
 	UFUNCTION(BlueprintPure, Category="Talon|FlightBridge") float GetLatestSimTimeSec() const { return LatestPacket.SimTimeSec; }
+	UFUNCTION(BlueprintPure, Category="Talon|FlightBridge") float GetCurrentAirspeedMps() const { return bBridgeConnected ? LatestPacket.AirspeedMps : 0.0f; }
+	UFUNCTION(BlueprintPure, Category="Talon|FlightBridge") FVector GetCurrentVelocityMps() const { return bBridgeConnected ? (PacketVelCmPerSec * 0.01) : FVector::ZeroVector; }
+	UFUNCTION(BlueprintPure, Category="Talon|FlightBridge") FString GetCurrentPhase() const { return bBridgeConnected ? LatestPacket.Phase : TEXT("STANDBY"); }
 	UFUNCTION(BlueprintCallable, Category="Talon|ROS2Telemetry") bool SendRosTelemetryNow();
 
 protected:

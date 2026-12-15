@@ -10,7 +10,7 @@ Talon 1400 sabit kanatlı İHA için **Unreal Engine 5.7**, **JSBSim 6-DoF uçu�
 |---|---|
 | `SavasanIHA_SimEngine.uproject` | Unreal Engine 5.7 proje dosyası (`TalonControls` C++ eklentisi dahil) |
 | `Config/` | Proje, render, input ve başlangıç haritası ayarları |
-| `Content/Talon1400/` | `BP_Talon1400`, `BP_IMX477CameraRig`, 14 mesh, materyaller, Render Target'lar ve 3 harita |
+| `Content/Talon1400/` | `BP_Talon1400`, `BP_IMX477CameraRig`, `BP_TargetAircraft`, mesh'ler, materyaller, Render Target'lar ve test haritaları |
 | `Plugins/TalonControls/` | C++ runtime eklentisi (kontrol yüzeyleri, HUD, UDP `5505`/`5506` köprüsü, TCP `5510` JPEG kamera yayını) |
 | `Sim/` | JSBSim XML uçak/itki modelleri, canlı uçuş akış scriptleri, sentetik sensörler, ROS 2 köprüsü ve test çıktıları (`Sim/results/`) |
 | `Sim/tools/create_flight_test_level.py` | Gerekirse `L_FlightTest` haritasını UE Python ile sıfırdan oluşturan yardımcı script |
@@ -57,15 +57,19 @@ Sim\setup_venv.bat
 | `/Game/Talon1400/L_TalonTest` | Varsayılan başlangıç haritası — Talon 1400 yer testi, kontrol yüzeyleri ve pervane testi |
 | `/Game/Talon1400/L_CameraTest` | IMX477 burun kamerası optik/distorsiyon ve 5 m / 15 m / 30 m hedef test sahası |
 | `/Game/Talon1400/L_FlightTest` | Canlı 6-DoF JSBSim uçuş arenası (`UDP 5505` giriş, `UDP 5506` telemetri çıkış, `TCP 5510` JPEG kamera akışı) |
+| `/Game/Talon1400/L_TargetTrackingTest` | İki uçaklı hava-hava hedef karşılaşması, IMX477 projeksiyonu, oracle kilit ölçümü ve `UDP 5507` hedef durumu |
 
-### Klavye Kısayolları (`L_TalonTest` & `L_FlightTest`)
+### Klavye Kısayolları (`L_TalonTest`, `L_FlightTest` & `L_TargetTrackingTest`)
 - **`I` / `K`**: Elevator (V-tail yukarı / aşağı)
 - **`J` / `L`**: Aileron (sola / sağa yatış)
 - **`U` / `O`**: Rudder (V-tail diferansiyel sapma)
 - **`P`**: Pervane aç / kapat
 - **`R`**: Sıfırla (Reset)
 - **`H`**: Uçuş HUD aç / kapat
-- **`C`**: Burun kamerası (`IMX477`) ↔ Dış takip kamerası (`Chase Cam`) geçişi
+- **`C`**: Hedef takip sahnesinde IMX477 ↔ Chase Cam ↔ Air-to-Air kamera çevrimi; diğer haritalarda burun/Chase geçişi
+- **`SPACE`**: Hedef takip senaryosunu başlat/duraklat; `T` kamera retikülünü/hedef kutusunu, `H` HUD'ı aç/kapat
+
+Hedef takip sahnesinin kilit ölçümü şu anda sahne geometrisinden üretilen ground-truth oracle referansıdır; görüntü algılayıcı sonucu değildir. `pursuit` JSBSim profili de hedefin dünya koordinatlarını `UDP 5507` üzerinden alır ve kamera algısını atlar. Doğruluk sınırları ve sahne kapsamı için [hedef takip notlarına](Docs/TargetTracking/README.md) bakın.
 
 ---
 

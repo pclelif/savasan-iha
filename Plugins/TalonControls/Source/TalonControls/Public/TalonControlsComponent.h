@@ -75,6 +75,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|Controls") float GetElevatorCommand() const { return CurrentElevator; }
 	UFUNCTION(BlueprintPure, Category="Talon|Controls") float GetRudderCommand() const { return CurrentRudder; }
 	UFUNCTION(BlueprintPure, Category="Talon|Propeller") float GetCurrentPropellerRPM() const { return CurrentPropellerRPM; }
+	UFUNCTION(BlueprintCallable, Category="Talon|Camera") void ToggleCameraView();
+	UFUNCTION(BlueprintCallable, Category="Talon|Camera") void CancelCameraTransition();
+	UFUNCTION(BlueprintPure, Category="Talon|Camera") bool IsNoseCameraActive() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -156,6 +159,5 @@ private:
 	void IPressed(); void IReleased(); void KPressed(); void KReleased();
 	void JPressed(); void JReleased(); void LPressed(); void LReleased();
 	void UPressed(); void UReleased(); void OPressed(); void OReleased();
-	void PPressed(); void RPressed(); void HPressed();
-	void ToggleCameraView();
+	void PPressed(); void RPressed(); void HPressed(); void CPressed();
 };

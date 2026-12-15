@@ -1,5 +1,6 @@
 #include "TalonControlsComponent.h"
 #include "STalonFlightHud.h"
+#include "TalonTargetTrackingManager.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -119,7 +120,7 @@ void UTalonControlsComponent::EnsureInputBound()
 		IC->BindKey(EKeys::P, IE_Pressed, this, &UTalonControlsComponent::PPressed);
 		IC->BindKey(EKeys::R, IE_Pressed, this, &UTalonControlsComponent::RPressed);
 		IC->BindKey(EKeys::H, IE_Pressed, this, &UTalonControlsComponent::HPressed);
-		IC->BindKey(EKeys::C, IE_Pressed, this, &UTalonControlsComponent::ToggleCameraView);
+		IC->BindKey(EKeys::C, IE_Pressed, this, &UTalonControlsComponent::CPressed);
 		bInputBound = true;
 	}
 }
@@ -401,7 +402,7 @@ void UTalonControlsComponent::UpdateDebugText()
 	{
 		const FString MapName = World->GetMapName();
 		T.bCameraTestMode = MapName.Contains(TEXT("L_CameraTest"));
-		T.bFlightSimMode = MapName.Contains(TEXT("L_FlightTest")) || bLiveBridgeConnected;
+		T.bFlightSimMode = MapName.Contains(TEXT("L_FlightTest")) || MapName.Contains(TEXT("L_TargetTrackingTest")) || bLiveBridgeConnected;
 		if (APlayerController* PC = World->GetFirstPlayerController())
 		{
 			if (AActor* ViewTarget = PC->GetViewTarget())
@@ -441,7 +442,37 @@ void UTalonControlsComponent::TogglePropeller() { bPropellerToggled = !bPropelle
 void UTalonControlsComponent::PPressed() { TogglePropeller(); }
 void UTalonControlsComponent::ResetControls() { bI = bK = bJ = bL = bU = bO = false; TargetAileron = TargetElevator = TargetRudder = 0.0f; bPropellerToggled = false; SetPropellerRPM(0.0f); }
 void UTalonControlsComponent::RPressed() { ResetControls(); }
-void UTalonControlsComponent::HPressed() { bShowOnScreenStatus = !bShowOnScreenStatus; UpdateDebugText(); }
+void UTalonControlsComponent::HPressed()
+{
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ATalonTargetTrackingManager> It(World); It; ++It)
+		{
+			It->ToggleHudVisibility();
+			return;
+		}
+	}
+	bShowOnScreenStatus = !bShowOnScreenStatus;
+	UpdateDebugText();
+}
+
+void UTalonControlsComponent::CPressed()
+{
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ATalonTargetTrackingManager> It(World); It; ++It)
+		{
+			It->ToggleCameraView();
+			return;
+		}
+	}
+	ToggleCameraView();
+}
+
+void UTalonControlsComponent::CancelCameraTransition()
+{
+	CleanupCameraTransition();
+}
 
 void UTalonControlsComponent::CleanupCameraTransition()
 {
@@ -534,6 +565,29 @@ void UTalonControlsComponent::UpdateCameraTransition(float DeltaSeconds)
 	{
 		bCameraTransitionActive = false;
 	}
+}
+
+bool UTalonControlsComponent::IsNoseCameraActive() const
+{
+	if (bCameraTransitionActive)
+	{
+		return !bTargetExternalView;
+	}
+	if (const UWorld* World = GetWorld())
+	{
+		if (const APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (const AActor* ViewTarget = PC->GetViewTarget())
+			{
+				if (ViewTarget == TransitionCamera.Get())
+				{
+					return !bTargetExternalView;
+				}
+				return ViewTarget->ActorHasTag(FName(TEXT("NoseCameraView")));
+			}
+		}
+	}
+	return true;
 }
 
 void UTalonControlsComponent::ToggleCameraView()
