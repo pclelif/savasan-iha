@@ -57,7 +57,9 @@ Sim\setup_venv.bat
 | `/Game/Talon1400/L_TalonTest` | Varsayılan başlangıç haritası — Talon 1400 yer testi, kontrol yüzeyleri ve pervane testi |
 | `/Game/Talon1400/L_CameraTest` | IMX477 burun kamerası optik/distorsiyon ve 5 m / 15 m / 30 m hedef test sahası |
 | `/Game/Talon1400/L_FlightTest` | Canlı 6-DoF JSBSim uçuş arenası (`UDP 5505` giriş, `UDP 5506` telemetri çıkış, `TCP 5510` JPEG kamera akışı) |
-| `/Game/Talon1400/L_TargetTrackingTest` | İki uçaklı hava-hava hedef karşılaşması, IMX477 projeksiyonu, oracle kilit ölçümü ve `UDP 5507` hedef durumu |
+| `/Game/Talon1400/L_TargetTrackingTest` | İki uçaklı hava-hava hedef karşılaşması (bizim uçak sabit/standby kamera test tezgâhı), IMX477 projeksiyonu ve oracle referans ölçümü |
+| `/Game/Talon1400/L_LockOnTest` | **Kilitlenme Görevi Sahnesi** — Çift/üçlü canlı 6-DoF JSBSim uçuşu (Kırmızı Rakip 1 + opsiyonel Mavi Rakip 2), gerçek kamera CV / harici AI algılayıcı (`UDP 5508/5512`), KTR §4.1 PID güdüm ve TEKNOFEST 2026 §6.1.1 Hakem Doğrulayıcı |
+| `/Game/Talon1400/L_FailsafeTest` | **Failsafe & HSS Sahnesi** — Kapaksız Fresnel hava sahası sınırları ve zemin halkaları (`UDP 5511`), havacılık etiketleri, 2B YKİ taktik mini-harita, KTR §5 yerel kaçınma güdümü ve Şartname §9 Failsafe testleri (RTL, Flight Terminate, Geofence, Watchdog) |
 
 ### Klavye Kısayolları (`L_TalonTest`, `L_FlightTest` & `L_TargetTrackingTest`)
 - **`I` / `K`**: Elevator (V-tail yukarı / aşağı)
@@ -118,7 +120,32 @@ Sim/.venv/bin/python Sim/run_flight_tests.py
 Sim/.venv/bin/python Sim/test_sensors_and_telemetry.py
 ```
 
-### 4. Ubuntu ROS 2 Köprüsü
+### 4. Havada Çift Uçaklı Otonom Kilitlenme Görevi (`L_LockOnTest`)
+Önce Unreal Editor'de `/Game/Talon1400/L_LockOnTest` haritasını açıp **Play (PIE)** basın. Ardından terminalde:
+```zsh
+# Canlı IMX477 kamera akışı (TCP 5510) + KTR 4.1 CV tespiti + 6-DoF JSBSim otonom kilitlenme
+./Sim/run_lockon_mission.sh
+
+# İki rakip (Kırmızı + Mavi) ile çoklu hedef geçişli kilitlenme testi
+./Sim/run_lockon_mission.sh --scenario dual_rival_swap --rivals 2 --duration 90
+
+# KTR 8.3 grafik üretimi ve otomatik doğrulama paketi
+Sim/.venv/bin/python Sim/tools/analyze_lockon_log.py --latest
+Sim/.venv/bin/python Sim/test_lockon_mission.py
+```
+
+### 5. Failsafe & HSS (Yasaklı Bölgeler) Testleri (`L_FailsafeTest`)
+Önce Unreal Editor'de `/Game/Talon1400/L_FailsafeTest` haritasını açıp **Play (PIE)** basın. Ardından terminalde (veya HUD'daki `Start JSBSim 6-DoF` butonuyla):
+```zsh
+# Dinamik 3 HSS bölgesinden 6-DoF kaçınma (2 m/s yan rüzgâr)
+./Sim/run_hss_failsafe.sh --scenario hss_dynamic_avoidance --wind-mps 2.0
+
+# Tüm 7/7 HSS & Failsafe doğrulama paketi + KTR 8.3 grafik üretimi
+Sim/.venv/bin/python Sim/test_hss_failsafe.py
+Sim/.venv/bin/python Sim/tools/analyze_hss_log.py --latest
+```
+
+### 6. Ubuntu ROS 2 Köprüsü
 ```bash
 python3 Sim/ros2_unreal_bridge_node.py --ros-args \
   -p unreal_host:=<UNREAL_PC_IP> -p cam_port:=5510 -p tel_port:=5506
@@ -131,4 +158,7 @@ python3 Sim/ros2_unreal_bridge_node.py --ros-args \
 - **Kamera & Optik Kalibrasyon:** [Docs/Camera/README.md](Docs/Camera/README.md) · [IMX477_Calibration.yaml](Docs/Camera/IMX477_Calibration.yaml)
 - **Uçuş Dinamiği & JSBSim:** [Docs/FlightDynamics/README.md](Docs/FlightDynamics/README.md) · [Talon1400_JSBSim_XML_Icerik_Rehberi.docx](Docs/FlightDynamics/Talon1400_JSBSim_XML_Icerik_Rehberi.docx)
 - **Koordinatlar, Sensörler & Telemetri:** [Docs/SensorAndTelemetry/README.md](Docs/SensorAndTelemetry/README.md)
+- **Kilitlenme Görevi & AI Ekibi Entegrasyonu:** [Docs/LockOnMission/README.md](Docs/LockOnMission/README.md)
+- **HSS (Yasaklı Bölgeler) & Failsafe Testleri:** [Docs/HssFailsafe/README.md](Docs/HssFailsafe/README.md)
+- **Hedef Takip Sahnesi (Sabit Uçak Referansı):** [Docs/TargetTracking/README.md](Docs/TargetTracking/README.md)
 - **Veri & Varsayım Doğrulama Listesi:** [Docs/talon1400_veri_dogrulama_listesi.md](Docs/talon1400_veri_dogrulama_listesi.md)
