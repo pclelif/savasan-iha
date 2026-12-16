@@ -60,6 +60,7 @@ Sim\setup_venv.bat
 | `/Game/Talon1400/L_TargetTrackingTest` | İki uçaklı hava-hava hedef karşılaşması (bizim uçak sabit/standby kamera test tezgâhı), IMX477 projeksiyonu ve oracle referans ölçümü |
 | `/Game/Talon1400/L_LockOnTest` | **Kilitlenme Görevi Sahnesi** — Çift/üçlü canlı 6-DoF JSBSim uçuşu (Kırmızı Rakip 1 + opsiyonel Mavi Rakip 2), gerçek kamera CV / harici AI algılayıcı (`UDP 5508/5512`), KTR §4.1 PID güdüm ve TEKNOFEST 2026 §6.1.1 Hakem Doğrulayıcı |
 | `/Game/Talon1400/L_FailsafeTest` | **Failsafe & HSS Sahnesi** — Kapaksız Fresnel hava sahası sınırları ve zemin halkaları (`UDP 5511`), havacılık etiketleri, 2B YKİ taktik mini-harita, KTR §5 yerel kaçınma güdümü ve Şartname §9 Failsafe testleri (RTL, Flight Terminate, Geofence, Watchdog) |
+| `/Game/Talon1400/L_KamikazeTest` | **Kamikaze QR Dalış Sahnesi** — `2 m × 2 m` ISO 18004 yer QR hedefi + 4 × `45°` `3 m` kalkan duvarı, `RT_IMX477_Kamikaze` (`1600×1200 @ 10 FPS`, `TCP 5510`), gerçek piksel Reed-Solomon / OpenCV QR okuma, KTR §4.2 6-DoF dalış & G-sınırlı pas geçme (`UDP 5513`) ve TEKNOFEST 2026 §6.2 Hakem Doğrulayıcı |
 
 ### Klavye Kısayolları (`L_TalonTest`, `L_FlightTest` & `L_TargetTrackingTest`)
 - **`I` / `K`**: Elevator (V-tail yukarı / aşağı)
@@ -145,7 +146,24 @@ Sim/.venv/bin/python Sim/test_hss_failsafe.py
 Sim/.venv/bin/python Sim/tools/analyze_hss_log.py --latest
 ```
 
-### 6. Ubuntu ROS 2 Köprüsü
+### 6. Kamikaze İHA — QR Kod Dalış & Pas Geçme Görevi (`L_KamikazeTest`)
+Önce Unreal Editor'de `/Game/Talon1400/L_KamikazeTest` haritasını açıp **Play (PIE)** basın (JSBSim 6-DoF otomatik başlar) veya terminalde çalıştırın:
+```zsh
+# Canlı UE5 — 45° 3 m duvarlı standart 6-DoF Kamikaze dalışı + ham TCP 5510 piksel QR okuma
+./Sim/run_kamikaze_mission.sh
+
+# Açık pist / 4 m/s yan rüzgâr / HSS kaçınmalı Kamikaze / harici AI QR dedektörü (UDP 5514)
+./Sim/run_kamikaze_mission.sh --scenario kamikaze_open_runway
+./Sim/run_kamikaze_mission.sh --scenario kamikaze_crosswind --wind-mps 4.0
+./Sim/run_kamikaze_mission.sh --scenario kamikaze_hss_approach
+./Sim/run_kamikaze_mission.sh --detector external --external-det-port 5514
+
+# Tam 8/8 otomatik doğrulama paketi + KTR §8.3.4 6 panelli rapor grafiği
+Sim/.venv/bin/python Sim/test_kamikaze_mission.py
+Sim/.venv/bin/python Sim/tools/analyze_kamikaze_log.py --latest
+```
+
+### 7. Ubuntu ROS 2 Köprüsü
 ```bash
 python3 Sim/ros2_unreal_bridge_node.py --ros-args \
   -p unreal_host:=<UNREAL_PC_IP> -p cam_port:=5510 -p tel_port:=5506
@@ -160,5 +178,6 @@ python3 Sim/ros2_unreal_bridge_node.py --ros-args \
 - **Koordinatlar, Sensörler & Telemetri:** [Docs/SensorAndTelemetry/README.md](Docs/SensorAndTelemetry/README.md)
 - **Kilitlenme Görevi & AI Ekibi Entegrasyonu:** [Docs/LockOnMission/README.md](Docs/LockOnMission/README.md)
 - **HSS (Yasaklı Bölgeler) & Failsafe Testleri:** [Docs/HssFailsafe/README.md](Docs/HssFailsafe/README.md)
+- **Kamikaze İHA (QR Kod Dalış & Pas Geçme):** [Docs/KamikazeMission/README.md](Docs/KamikazeMission/README.md)
 - **Hedef Takip Sahnesi (Sabit Uçak Referansı):** [Docs/TargetTracking/README.md](Docs/TargetTracking/README.md)
 - **Veri & Varsayım Doğrulama Listesi:** [Docs/talon1400_veri_dogrulama_listesi.md](Docs/talon1400_veri_dogrulama_listesi.md)
