@@ -321,18 +321,23 @@ try:
     unreal.EditorAssetLibrary.save_loaded_asset(rt_stream, False)
     log("Configured RT_IMX477_Stream (1280x960, RTF_RGBA8, TargetGamma=2.2)")
 
-    # Spawn ATalonCameraStreamActor (TCP JPEG 25 FPS on port 5510 for ROS 2)
+    # Spawn ATalonCameraStreamActor (Primary: H.264 RTP/UDP 5600 @ 25 FPS 4 Mbps; Legacy TCP 5510 passive)
     cam_stream_cls = unreal.TalonCameraStreamActor
     cam_stream = actor_sub.spawn_actor_from_class(cam_stream_cls, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0, 0, 0))
-    cam_stream.set_actor_label("IMX477 Camera Stream (TCP JPEG 5510)")
+    cam_stream.set_actor_label("IMX477 Camera Stream (RTP H264 5600 / Legacy TCP 5510)")
     cam_stream.set_editor_property("stream_enabled", True)
+    cam_stream.set_editor_property("enable_rtp_stream", True)
+    cam_stream.set_editor_property("rtp_target_ip", "192.168.56.101")
+    cam_stream.set_editor_property("rtp_target_port", 5600)
+    cam_stream.set_editor_property("rtp_bitrate_kbps", 4000)
+    cam_stream.set_editor_property("enable_tcp_stream", True)
     cam_stream.set_editor_property("listen_port", 5510)
     cam_stream.set_editor_property("bind_localhost_only", False)
     cam_stream.set_editor_property("target_fps", 25.0)
     cam_stream.set_editor_property("jpeg_quality", 60)
     cam_stream.set_editor_property("flight_bridge", bridge)
     cam_stream.set_editor_property("render_target", rt_stream)
-    log("Spawned & wired ATalonCameraStreamActor (TCP 0.0.0.0:5510, 25 FPS JPEG Q=60, RT_IMX477_Stream 1280x960)")
+    log("Spawned & wired ATalonCameraStreamActor (RTP/UDP H.264 -> 192.168.56.101:5600 @ 25 FPS 4 Mbps, Legacy TCP 5510 passive, RT_IMX477_Stream 1280x960)")
 
     # Deterministic API test of ApplyFlightPacketJson -> verify NED->UE transform -> reset to standby
     test_pkt = json.dumps({

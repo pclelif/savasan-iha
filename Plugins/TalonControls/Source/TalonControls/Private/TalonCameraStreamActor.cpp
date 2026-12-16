@@ -7,10 +7,12 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "RHI.h"
 #include "RHIGPUReadback.h"
@@ -24,6 +26,266 @@ namespace
 	constexpr int32 kNumReadbackSlots = 2;
 	constexpr uint32 kImx477StreamWidth = 1280;
 	constexpr uint32 kImx477StreamHeight = 960;
+	constexpr double kRtpRetryCooldownSec = 5.0;
+	constexpr int32 kRtpPipeChunkBytes = 65536;
+
+	struct FRtpStreamConfig
+	{
+		bool bEnabled = false;
+		FString TargetIp;
+		int32 TargetPort = 5600;
+		int32 Fps = 25;
+		int32 BitrateKbps = 4000;
+		int32 PayloadType = 96;
+		int32 PacketSizeBytes = 1200;
+		ETalonRtpEncoder EncoderPref = ETalonRtpEncoder::Auto;
+		TArray<FString> ExtraTargets;
+		FString ExplicitFfmpegPath;
+		bool bWriteSdpFile = true;
+		FString SdpOutputPath;
+
+		bool IsSameStreamParams(const FRtpStreamConfig& Other) const
+		{
+			return TargetIp == Other.TargetIp
+				&& TargetPort == Other.TargetPort
+				&& Fps == Other.Fps
+				&& BitrateKbps == Other.BitrateKbps
+				&& PayloadType == Other.PayloadType
+				&& PacketSizeBytes == Other.PacketSizeBytes
+				&& EncoderPref == Other.EncoderPref
+				&& ExtraTargets == Other.ExtraTargets
+				&& ExplicitFfmpegPath == Other.ExplicitFfmpegPath
+				&& bWriteSdpFile == Other.bWriteSdpFile;
+		}
+	};
+
+	const TCHAR* GetEncoderCodecName(ETalonRtpEncoder Enc)
+	{
+		switch (Enc)
+		{
+		case ETalonRtpEncoder::NVENC:        return TEXT("h264_nvenc");
+		case ETalonRtpEncoder::VideoToolbox: return TEXT("h264_videotoolbox");
+		case ETalonRtpEncoder::LibX264:      return TEXT("libx264");
+		default:                             return TEXT("libx264");
+		}
+	}
+
+	TArray<ETalonRtpEncoder> BuildEncoderCandidates(ETalonRtpEncoder Pref)
+	{
+		TArray<ETalonRtpEncoder> Out;
+		if (Pref != ETalonRtpEncoder::Auto)
+		{
+			Out.Add(Pref);
+			return Out;
+		}
+#if PLATFORM_MAC
+		Out.Add(ETalonRtpEncoder::VideoToolbox);
+		Out.Add(ETalonRtpEncoder::LibX264);
+#else
+		Out.Add(ETalonRtpEncoder::NVENC);
+		Out.Add(ETalonRtpEncoder::LibX264);
+#endif
+		return Out;
+	}
+
+	FString ResolveFfmpegExecutable(const FString& ExplicitPath)
+	{
+		const FString Trimmed = ExplicitPath.TrimStartAndEnd();
+		if (!Trimmed.IsEmpty() && FPaths::FileExists(Trimmed))
+		{
+			return FPaths::ConvertRelativePathToFull(Trimmed);
+		}
+
+#if PLATFORM_WINDOWS
+		const FString ExeName = TEXT("ffmpeg.exe");
+		const TCHAR* PathSep = TEXT(";");
+#else
+		const FString ExeName = TEXT("ffmpeg");
+		const TCHAR* PathSep = TEXT(":");
+#endif
+
+		// 1. Project-local Sim/bin or Tools/ffmpeg/bin
+		const FString ProjectDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+		TArray<FString> Candidates;
+		Candidates.Add(FPaths::Combine(ProjectDir, TEXT("Sim/bin"), ExeName));
+		Candidates.Add(FPaths::Combine(ProjectDir, TEXT("Tools/ffmpeg/bin"), ExeName));
+
+		// 2. PATH environment variable entries
+		const FString EnvPath = FPlatformMisc::GetEnvironmentVariable(TEXT("PATH"));
+		if (!EnvPath.IsEmpty())
+		{
+			TArray<FString> PathDirs;
+			EnvPath.ParseIntoArray(PathDirs, PathSep, true);
+			for (const FString& Dir : PathDirs)
+			{
+				const FString CleanDir = Dir.TrimStartAndEnd().TrimQuotes();
+				if (!CleanDir.IsEmpty())
+				{
+					Candidates.Add(FPaths::Combine(CleanDir, ExeName));
+				}
+			}
+		}
+
+		// 3. Common platform install locations
+#if PLATFORM_WINDOWS
+		Candidates.Add(TEXT("C:/ffmpeg/bin/ffmpeg.exe"));
+		Candidates.Add(TEXT("C:/Program Files/ffmpeg/bin/ffmpeg.exe"));
+		Candidates.Add(TEXT("C:/ProgramData/chocolatey/bin/ffmpeg.exe"));
+		const FString LocalAppData = FPlatformMisc::GetEnvironmentVariable(TEXT("LOCALAPPDATA"));
+		if (!LocalAppData.IsEmpty())
+		{
+			Candidates.Add(FPaths::Combine(LocalAppData, TEXT("Microsoft/WinGet/Links/ffmpeg.exe")));
+		}
+#elif PLATFORM_MAC
+		Candidates.Add(TEXT("/opt/homebrew/bin/ffmpeg"));
+		Candidates.Add(TEXT("/usr/local/bin/ffmpeg"));
+		Candidates.Add(TEXT("/usr/bin/ffmpeg"));
+#else
+		Candidates.Add(TEXT("/usr/bin/ffmpeg"));
+		Candidates.Add(TEXT("/usr/local/bin/ffmpeg"));
+#endif
+
+		for (const FString& Candidate : Candidates)
+		{
+			if (FPaths::FileExists(Candidate))
+			{
+				return FPaths::ConvertRelativePathToFull(Candidate);
+			}
+		}
+		return FString();
+	}
+
+	bool ParseHostPortPair(const FString& Spec, FString& OutHost, int32& OutPort)
+	{
+		FString Trimmed = Spec.TrimStartAndEnd();
+		if (Trimmed.IsEmpty())
+		{
+			return false;
+		}
+		int32 ColonIdx = INDEX_NONE;
+		if (!Trimmed.FindLastChar(TEXT(':'), ColonIdx) || ColonIdx <= 0 || ColonIdx >= Trimmed.Len() - 1)
+		{
+			return false;
+		}
+		const FString Host = Trimmed.Left(ColonIdx).TrimStartAndEnd();
+		const FString PortStr = Trimmed.Mid(ColonIdx + 1).TrimStartAndEnd();
+		if (Host.IsEmpty() || !PortStr.IsNumeric())
+		{
+			return false;
+		}
+		const int32 Port = FCString::Atoi(*PortStr);
+		if (Port < 1024 || Port > 65535)
+		{
+			return false;
+		}
+		OutHost = Host;
+		OutPort = Port;
+		return true;
+	}
+
+	void WriteFallbackSdpFile(const FString& SdpPath, const FString& TargetIp, int32 TargetPort, int32 PayloadType)
+	{
+		const FString SdpContent = FString::Printf(
+			TEXT("v=0\n")
+			TEXT("o=- 0 0 IN IP4 127.0.0.1\n")
+			TEXT("s=Talon1400 IMX477 H264 RTP\n")
+			TEXT("c=IN IP4 %s\n")
+			TEXT("t=0 0\n")
+			TEXT("m=video %d RTP/AVP %d\n")
+			TEXT("a=rtpmap:%d H264/90000\n")
+			TEXT("a=fmtp:%d packetization-mode=1\n"),
+			*TargetIp, TargetPort, PayloadType, PayloadType, PayloadType);
+		FFileHelper::SaveStringToFile(SdpContent, *SdpPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+
+	FString BuildFfmpegRtpArgs(
+		const FRtpStreamConfig& Cfg,
+		int32 Width,
+		int32 Height,
+		ERGBFormat RgbFormat,
+		ETalonRtpEncoder Encoder,
+		TArray<FString>& OutDestinations)
+	{
+		OutDestinations.Reset();
+		const FString PrimaryHost = Cfg.TargetIp.TrimStartAndEnd();
+		const int32 PrimaryPort = FMath::Clamp(Cfg.TargetPort, 1024, 65535);
+		const int32 Fps = FMath::Clamp(Cfg.Fps, 1, 60);
+		const int32 BitrateKbps = FMath::Clamp(Cfg.BitrateKbps, 500, 25000);
+		const int32 BufSizeKbps = FMath::Max(250, BitrateKbps / 2);
+		const int32 GopFrames = FMath::Max(1, Fps); // ~1 keyframe/sec for instant mid-flight join (QGC/VLC/ROS 2)
+		const int32 PayloadType = FMath::Clamp(Cfg.PayloadType, 96, 127);
+		const int32 PktSize = FMath::Clamp(Cfg.PacketSizeBytes, 512, 1400);
+		const TCHAR* InputPixFmt = (RgbFormat == ERGBFormat::RGBA) ? TEXT("rgba") : TEXT("bgra");
+
+		OutDestinations.Add(FString::Printf(TEXT("rtp://%s:%d?pkt_size=%d"), *PrimaryHost, PrimaryPort, PktSize));
+		for (const FString& ExtraSpec : Cfg.ExtraTargets)
+		{
+			FString ExtraHost;
+			int32 ExtraPort = 0;
+			if (ParseHostPortPair(ExtraSpec, ExtraHost, ExtraPort))
+			{
+				const FString ExtraUrl = FString::Printf(TEXT("rtp://%s:%d?pkt_size=%d"), *ExtraHost, ExtraPort, PktSize);
+				if (!OutDestinations.Contains(ExtraUrl))
+				{
+					OutDestinations.Add(ExtraUrl);
+				}
+			}
+		}
+
+		FString EncoderArgs;
+		switch (Encoder)
+		{
+		case ETalonRtpEncoder::NVENC:
+			EncoderArgs = FString::Printf(
+				TEXT("-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -pix_fmt yuv420p ")
+				TEXT("-rc cbr -b:v %dk -maxrate %dk -bufsize %dk -g %d -bf 0 -forced-idr 1 -bsf:v dump_extra"),
+				BitrateKbps, BitrateKbps, BufSizeKbps, GopFrames);
+			break;
+		case ETalonRtpEncoder::VideoToolbox:
+			EncoderArgs = FString::Printf(
+				TEXT("-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -profile:v baseline -pix_fmt yuv420p ")
+				TEXT("-b:v %dk -maxrate %dk -bufsize %dk -g %d -bf 0 -bsf:v dump_extra"),
+				BitrateKbps, BitrateKbps, BufSizeKbps, GopFrames);
+			break;
+		case ETalonRtpEncoder::LibX264:
+		default:
+			EncoderArgs = FString::Printf(
+				TEXT("-c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -pix_fmt yuv420p ")
+				TEXT("-b:v %dk -maxrate %dk -bufsize %dk -g %d -keyint_min %d -bf 0 ")
+				TEXT("-x264-params repeat-headers=1:scenecut=0:intra-refresh=0"),
+				BitrateKbps, BitrateKbps, BufSizeKbps, GopFrames, GopFrames);
+			break;
+		}
+
+		FString OutputArgs;
+		if (OutDestinations.Num() == 1)
+		{
+			FString SdpArg;
+			if (Cfg.bWriteSdpFile && !Cfg.SdpOutputPath.IsEmpty())
+			{
+				SdpArg = FString::Printf(TEXT(" -sdp_file \"%s\""), *Cfg.SdpOutputPath);
+			}
+			OutputArgs = FString::Printf(
+				TEXT("-payload_type %d -flush_packets 1%s -f rtp \"%s\""),
+				PayloadType, *SdpArg, *OutDestinations[0]);
+		}
+		else
+		{
+			TArray<FString> Slaves;
+			Slaves.Reserve(OutDestinations.Num());
+			for (const FString& Url : OutDestinations)
+			{
+				Slaves.Add(FString::Printf(TEXT("[f=rtp:payload_type=%d:flush_packets=1]%s"), PayloadType, *Url));
+			}
+			const FString TeeTarget = FString::Join(Slaves, TEXT("|"));
+			OutputArgs = FString::Printf(TEXT("-f tee \"%s\""), *TeeTarget);
+		}
+
+		return FString::Printf(
+			TEXT("-hide_banner -loglevel warning -nostats -fflags nobuffer -flags low_delay ")
+			TEXT("-f rawvideo -pix_fmt %s -s %dx%d -r %d -i pipe:0 -an %s %s"),
+			InputPixFmt, Width, Height, Fps, *EncoderArgs, *OutputArgs);
+	}
 
 	FORCEINLINE void WriteBE16(uint8* Dst, uint16 Val)
 	{
@@ -138,6 +400,8 @@ struct ATalonCameraStreamActor::FStreamSharedState
 	TAtomic<bool> bShuttingDown{ false };
 	TAtomic<bool> bEncodeBusy{ false };
 	TAtomic<uint32> FrameSeq{ 0 };
+	TAtomic<uint32> RtpFrameSeq{ 0 };
+	TAtomic<bool> bRtpRunning{ false };
 	TAtomic<int32> ConnectedClientCount{ 0 };
 	TAtomic<int32> LastJpegBytes{ 0 };
 
@@ -149,6 +413,322 @@ struct ATalonCameraStreamActor::FStreamSharedState
 	// Protected by ClientsMutex
 	FCriticalSection ClientsMutex;
 	TArray<FSocket*> ClientSockets;
+
+	// RTP FFmpeg child process state (accessed from background frame worker & EndPlay)
+	FCriticalSection RtpProcMutex;
+	FProcHandle RtpProcHandle;
+	void* RtpStdinWritePipe = nullptr;
+	void* RtpStderrReadPipe = nullptr;
+	FRtpStreamConfig ActiveRtpConfig;
+	int32 ActiveRtpWidth = 0;
+	int32 ActiveRtpHeight = 0;
+	ERGBFormat ActiveRtpFormat = ERGBFormat::BGRA;
+	TArray<ETalonRtpEncoder> EncoderCandidates;
+	int32 CandidateIndex = 0;
+	int32 SessionFramesWritten = 0;
+	double LastRtpRetrySec = -100.0;
+	bool bLoggedMissingFfmpeg = false;
+	FString ActiveEncoderName;
+	FString RtpStderrBuffer;
+
+	bool CanAttemptRtpNow(double NowSec)
+	{
+		if (bRtpRunning.Load())
+		{
+			return true;
+		}
+		FScopeLock Lock(&RtpProcMutex);
+		return (NowSec - LastRtpRetrySec) >= kRtpRetryCooldownSec;
+	}
+
+	FString GetActiveEncoderNameCopy()
+	{
+		FScopeLock Lock(&RtpProcMutex);
+		return ActiveEncoderName;
+	}
+
+	void DrainRtpStderrLocked()
+	{
+		if (!RtpStderrReadPipe)
+		{
+			return;
+		}
+		const FString Chunk = FPlatformProcess::ReadPipe(RtpStderrReadPipe);
+		if (!Chunk.IsEmpty())
+		{
+			RtpStderrBuffer += Chunk;
+			if (RtpStderrBuffer.Len() > 2048)
+			{
+				RtpStderrBuffer = RtpStderrBuffer.Right(2048);
+			}
+		}
+	}
+
+	void TerminateRtpProcessOnly()
+	{
+		FScopeLock Lock(&RtpProcMutex);
+		if (RtpProcHandle.IsValid() && FPlatformProcess::IsProcRunning(RtpProcHandle))
+		{
+			FPlatformProcess::TerminateProc(RtpProcHandle, true);
+		}
+		bRtpRunning.Store(false);
+	}
+
+	void CloseRtpSessionLocked()
+	{
+		DrainRtpStderrLocked();
+		if (RtpStdinWritePipe)
+		{
+			FPlatformProcess::ClosePipe(nullptr, RtpStdinWritePipe);
+			RtpStdinWritePipe = nullptr;
+		}
+		if (RtpProcHandle.IsValid())
+		{
+			if (FPlatformProcess::IsProcRunning(RtpProcHandle))
+			{
+				FPlatformProcess::TerminateProc(RtpProcHandle, true);
+			}
+			FPlatformProcess::CloseProc(RtpProcHandle);
+			RtpProcHandle.Reset();
+		}
+		if (RtpStderrReadPipe)
+		{
+			FPlatformProcess::ClosePipe(RtpStderrReadPipe, nullptr);
+			RtpStderrReadPipe = nullptr;
+		}
+		bRtpRunning.Store(false);
+		ActiveEncoderName.Reset();
+		SessionFramesWritten = 0;
+	}
+
+	void CloseRtpSession()
+	{
+		FScopeLock Lock(&RtpProcMutex);
+		CloseRtpSessionLocked();
+	}
+
+	bool StartRtpSessionLocked(const FRtpStreamConfig& Cfg, int32 W, int32 H, ERGBFormat RgbFormat)
+	{
+		CloseRtpSessionLocked();
+
+		const FString TargetIp = Cfg.TargetIp.TrimStartAndEnd();
+		if (TargetIp.IsEmpty())
+		{
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+
+		const FString FfmpegPath = ResolveFfmpegExecutable(Cfg.ExplicitFfmpegPath);
+		if (FfmpegPath.IsEmpty())
+		{
+			if (!bLoggedMissingFfmpeg)
+			{
+				UE_LOG(LogTemp, Warning,
+					TEXT("TalonCameraStream: RTP/UDP H.264 stream enabled (%s:%d) but 'ffmpeg' was not found. ")
+					TEXT("Install FFmpeg (Windows: 'winget install Gyan.FFmpeg' or place ffmpeg.exe in Sim/bin; macOS: 'brew install ffmpeg') ")
+					TEXT("or set FfmpegExecutablePath. Legacy TCP 5510 remains available."),
+					*TargetIp, Cfg.TargetPort);
+				bLoggedMissingFfmpeg = true;
+			}
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+		bLoggedMissingFfmpeg = false;
+
+		if (EncoderCandidates.Num() == 0 || !ActiveRtpConfig.IsSameStreamParams(Cfg) ||
+			ActiveRtpWidth != W || ActiveRtpHeight != H || ActiveRtpFormat != RgbFormat)
+		{
+			EncoderCandidates = BuildEncoderCandidates(Cfg.EncoderPref);
+			CandidateIndex = 0;
+		}
+
+		if (CandidateIndex >= EncoderCandidates.Num())
+		{
+			CandidateIndex = 0;
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+
+		const ETalonRtpEncoder ChosenEncoder = EncoderCandidates[CandidateIndex];
+		TArray<FString> Destinations;
+		const FString Args = BuildFfmpegRtpArgs(Cfg, W, H, RgbFormat, ChosenEncoder, Destinations);
+
+		if (Cfg.bWriteSdpFile && !Cfg.SdpOutputPath.IsEmpty() && Destinations.Num() > 1)
+		{
+			WriteFallbackSdpFile(Cfg.SdpOutputPath, TargetIp, Cfg.TargetPort, Cfg.PayloadType);
+		}
+
+		void* StdinReadChild = nullptr;
+		void* StdinWriteParent = nullptr;
+		// bWritePipeLocal = true -> StdinReadChild is inheritable by ffmpeg; StdinWriteParent stays parent-local.
+		if (!FPlatformProcess::CreatePipe(StdinReadChild, StdinWriteParent, true))
+		{
+			UE_LOG(LogTemp, Error, TEXT("TalonCameraStream: failed to create FFmpeg stdin pipe"));
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+
+		void* StderrReadParent = nullptr;
+		void* StderrWriteChild = nullptr;
+		// bWritePipeLocal = false -> StderrWriteChild is inheritable by ffmpeg; StderrReadParent stays parent-local.
+		if (!FPlatformProcess::CreatePipe(StderrReadParent, StderrWriteChild, false))
+		{
+			FPlatformProcess::ClosePipe(StdinReadChild, StdinWriteParent);
+			UE_LOG(LogTemp, Error, TEXT("TalonCameraStream: failed to create FFmpeg stderr pipe"));
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+
+		uint32 ProcId = 0;
+		RtpProcHandle = FPlatformProcess::CreateProc(
+			*FfmpegPath,
+			*Args,
+			false,
+			true,
+			true,
+			&ProcId,
+			0,
+			nullptr,
+			StderrWriteChild,
+			StdinReadChild);
+
+		// Close child-side pipe endpoints in parent so EOF/exit is detected cleanly.
+		FPlatformProcess::ClosePipe(StdinReadChild, nullptr);
+		FPlatformProcess::ClosePipe(nullptr, StderrWriteChild);
+
+		if (!RtpProcHandle.IsValid())
+		{
+			FPlatformProcess::ClosePipe(nullptr, StdinWriteParent);
+			FPlatformProcess::ClosePipe(StderrReadParent, nullptr);
+			UE_LOG(LogTemp, Error, TEXT("TalonCameraStream: failed to launch FFmpeg at '%s'"), *FfmpegPath);
+			LastRtpRetrySec = FPlatformTime::Seconds();
+			return false;
+		}
+
+		RtpStdinWritePipe = StdinWriteParent;
+		RtpStderrReadPipe = StderrReadParent;
+		ActiveRtpConfig = Cfg;
+		ActiveRtpWidth = W;
+		ActiveRtpHeight = H;
+		ActiveRtpFormat = RgbFormat;
+		ActiveEncoderName = GetEncoderCodecName(ChosenEncoder);
+		RtpStderrBuffer.Reset();
+		SessionFramesWritten = 0;
+		bRtpRunning.Store(true);
+
+		UE_LOG(LogTemp, Log,
+			TEXT("TalonCameraStream: started RTP/UDP H.264 stream (%dx%d @ %d FPS, %d kbps, encoder=%s, dest=%s, pid=%u)"),
+			W, H, Cfg.Fps, Cfg.BitrateKbps, *ActiveEncoderName, *FString::Join(Destinations, TEXT(", ")), ProcId);
+		return true;
+	}
+
+	bool SendFrameToRtp(const uint8* PixelData, int32 DataLen, int32 W, int32 H, ERGBFormat RgbFormat, const FRtpStreamConfig& Cfg)
+	{
+		if (bShuttingDown.Load() || !Cfg.bEnabled || !PixelData || DataLen <= 0)
+		{
+			return false;
+		}
+
+		FScopeLock Lock(&RtpProcMutex);
+		if (bShuttingDown.Load())
+		{
+			return false;
+		}
+
+		const bool bParamsChanged = !ActiveRtpConfig.IsSameStreamParams(Cfg)
+			|| ActiveRtpWidth != W
+			|| ActiveRtpHeight != H
+			|| ActiveRtpFormat != RgbFormat;
+		const bool bProcExited = bRtpRunning.Load()
+			&& (!RtpProcHandle.IsValid() || !FPlatformProcess::IsProcRunning(RtpProcHandle));
+		const bool bNeedsStart = !bRtpRunning.Load() || bParamsChanged || bProcExited;
+
+		if (bNeedsStart)
+		{
+			const double NowSec = FPlatformTime::Seconds();
+			if (bProcExited && !bParamsChanged)
+			{
+				DrainRtpStderrLocked();
+				const bool bEarlyExit = (SessionFramesWritten < 5);
+				const FString ErrMsg = RtpStderrBuffer.TrimStartAndEnd();
+				const FString FailedEnc = ActiveEncoderName;
+				CloseRtpSessionLocked();
+
+				if (bEarlyExit && (CandidateIndex + 1) < EncoderCandidates.Num())
+				{
+					++CandidateIndex;
+					UE_LOG(LogTemp, Warning, TEXT("TalonCameraStream: RTP encoder '%s' exited early (%s); falling back to '%s'"),
+						*FailedEnc, *ErrMsg, GetEncoderCodecName(EncoderCandidates[CandidateIndex]));
+				}
+				else
+				{
+					UE_LOG(LogTemp, Warning, TEXT("TalonCameraStream: FFmpeg RTP process exited (encoder=%s, err=%s); retrying in %.0fs"),
+						*FailedEnc, *ErrMsg, kRtpRetryCooldownSec);
+					CandidateIndex = 0;
+					LastRtpRetrySec = NowSec;
+					return false;
+				}
+			}
+
+			if (!bRtpRunning.Load() && !bParamsChanged && (NowSec - LastRtpRetrySec) < kRtpRetryCooldownSec && CandidateIndex == 0)
+			{
+				return false;
+			}
+			if (!StartRtpSessionLocked(Cfg, W, H, RgbFormat))
+			{
+				return false;
+			}
+		}
+
+		DrainRtpStderrLocked();
+
+		int32 Offset = 0;
+		bool bWriteOk = true;
+		while (Offset < DataLen)
+		{
+			if (bShuttingDown.Load())
+			{
+				return false;
+			}
+			const int32 ToWrite = FMath::Min(kRtpPipeChunkBytes, DataLen - Offset);
+			int32 Written = 0;
+			if (!FPlatformProcess::WritePipe(RtpStdinWritePipe, PixelData + Offset, ToWrite, &Written) || Written <= 0)
+			{
+				bWriteOk = false;
+				break;
+			}
+			Offset += Written;
+		}
+
+		DrainRtpStderrLocked();
+
+		if (!bWriteOk)
+		{
+			const bool bEarlyFailure = (SessionFramesWritten < 5);
+			const FString FailedEnc = ActiveEncoderName;
+			const FString ErrMsg = RtpStderrBuffer.TrimStartAndEnd();
+			CloseRtpSessionLocked();
+
+			if (bEarlyFailure && (CandidateIndex + 1) < EncoderCandidates.Num())
+			{
+				++CandidateIndex;
+				UE_LOG(LogTemp, Warning, TEXT("TalonCameraStream: RTP encoder '%s' failed (%s); falling back to '%s'"),
+					*FailedEnc, *ErrMsg, GetEncoderCodecName(EncoderCandidates[CandidateIndex]));
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("TalonCameraStream: RTP pipe write failed (encoder=%s, err=%s); retrying in %.0fs"),
+					*FailedEnc, *ErrMsg, kRtpRetryCooldownSec);
+				CandidateIndex = 0;
+				LastRtpRetrySec = FPlatformTime::Seconds();
+			}
+			return false;
+		}
+
+		++SessionFramesWritten;
+		RtpFrameSeq.IncrementExchange();
+		return true;
+	}
 
 	void CloseAllClients()
 	{
@@ -221,9 +801,14 @@ void ATalonCameraStreamActor::BeginPlay()
 	SharedState = MakeShared<FStreamSharedState, ESPMode::ThreadSafe>();
 	LastEnqueueWorldTime = -100.0;
 	ResolveDependencies();
-	if (bStreamEnabled)
+	if (bStreamEnabled && bEnableTcpStream)
 	{
 		OpenServerSocket();
+	}
+	if (bStreamEnabled && bEnableRtpStream)
+	{
+		UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: RTP/UDP H.264 stream armed -> %s:%d (%.1f FPS, %d kbps)"),
+			*RtpTargetIp, RtpTargetPort, TargetFps, RtpBitrateKbps);
 	}
 }
 
@@ -233,6 +818,8 @@ void ATalonCameraStreamActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		SharedState->bShuttingDown.Store(true);
 		SharedState->CloseAllClients();
+		// Terminate FFmpeg child first so any in-progress WritePipe unblocks immediately without racing handle closure.
+		SharedState->TerminateRtpProcessOnly();
 
 		TSharedPtr<FStreamSharedState, ESPMode::ThreadSafe> StateToClean = SharedState;
 		ENQUEUE_RENDER_COMMAND(TalonCameraReadbackCleanup)(
@@ -246,11 +833,12 @@ void ATalonCameraStreamActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			});
 		FlushRenderingCommands();
 
-		// Wait briefly if a background JPEG encode task is finishing
+		// Wait briefly if a background frame worker is finishing
 		for (int32 Wait = 0; Wait < 100 && SharedState->bEncodeBusy.Load(); ++Wait)
 		{
 			FPlatformProcess::Sleep(0.005f);
 		}
+		SharedState->CloseRtpSession();
 		SharedState.Reset();
 	}
 
@@ -416,18 +1004,44 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (!bStreamEnabled || !SharedState.IsValid() || SharedState->bShuttingDown.Load())
+	if (!SharedState.IsValid() || SharedState->bShuttingDown.Load())
 	{
 		return;
 	}
 
-	if (!ListenSocket)
+	if (!bStreamEnabled)
 	{
-		OpenServerSocket();
+		if (SharedState->bRtpRunning.Load() && !SharedState->bEncodeBusy.Load())
+		{
+			SharedState->CloseRtpSession();
+		}
+		return;
 	}
-	AcceptPendingClients();
 
-	if (SharedState->ConnectedClientCount.Load() <= 0)
+	if (bEnableTcpStream)
+	{
+		if (!ListenSocket)
+		{
+			OpenServerSocket();
+		}
+		AcceptPendingClients();
+	}
+	else if (ListenSocket)
+	{
+		SharedState->CloseAllClients();
+		CloseServerSocket();
+	}
+
+	if (!bEnableRtpStream && SharedState->bRtpRunning.Load() && !SharedState->bEncodeBusy.Load())
+	{
+		SharedState->CloseRtpSession();
+	}
+
+	const bool bHasTcpClients = bEnableTcpStream && (SharedState->ConnectedClientCount.Load() > 0);
+	const bool bRtpActive = bEnableRtpStream && !RtpTargetIp.TrimStartAndEnd().IsEmpty()
+		&& SharedState->CanAttemptRtpNow(FPlatformTime::Seconds());
+
+	if (!bHasTcpClients && !bRtpActive)
 	{
 		return;
 	}
@@ -443,7 +1057,8 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 
 	const UWorld* World = GetWorld();
 	const double NowWorld = World ? World->GetTimeSeconds() : 0.0;
-	const double MinPeriod = 1.0 / static_cast<double>(FMath::Clamp(TargetFps, 1.0f, 60.0f));
+	const float ClampedFps = FMath::Clamp(TargetFps, 1.0f, 60.0f);
+	const double MinPeriod = 1.0 / static_cast<double>(ClampedFps);
 	const bool bShouldEnqueue = (NowWorld - LastEnqueueWorldTime) >= MinPeriod;
 	if (bShouldEnqueue)
 	{
@@ -466,6 +1081,28 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 		}
 	}
 
+	FRtpStreamConfig RtpCfg;
+	RtpCfg.bEnabled = bEnableRtpStream && !RtpTargetIp.TrimStartAndEnd().IsEmpty();
+	if (RtpCfg.bEnabled)
+	{
+		RtpCfg.TargetIp = RtpTargetIp.TrimStartAndEnd();
+		RtpCfg.TargetPort = FMath::Clamp(RtpTargetPort, 1024, 65535);
+		RtpCfg.Fps = FMath::RoundToInt(ClampedFps);
+		RtpCfg.BitrateKbps = FMath::Clamp(RtpBitrateKbps, 500, 25000);
+		RtpCfg.PayloadType = FMath::Clamp(RtpPayloadType, 96, 127);
+		RtpCfg.PacketSizeBytes = FMath::Clamp(RtpPacketSizeBytes, 512, 1400);
+		RtpCfg.EncoderPref = RtpEncoder;
+		RtpCfg.ExtraTargets = ExtraRtpTargets;
+		RtpCfg.ExplicitFfmpegPath = FfmpegExecutablePath;
+		RtpCfg.bWriteSdpFile = bWriteSdpFile;
+		if (bWriteSdpFile)
+		{
+			RtpCfg.SdpOutputPath = FPaths::ConvertRelativePathToFull(
+				FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("talon_h264_rtp.sdp")));
+		}
+	}
+
+	const bool bTcpEnabled = bEnableTcpStream;
 	const double FrameTimestamp = GetCurrentFrameTimestampSec();
 	const int32 Quality = FMath::Clamp(JpegQuality, 10, 100);
 	// Apply linear->sRGB LUT ONLY if RenderTarget is linear (not sRGB and no TargetGamma applied by tonemapper)
@@ -473,7 +1110,7 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 	TSharedPtr<FStreamSharedState, ESPMode::ThreadSafe> State = SharedState;
 
 	ENQUEUE_RENDER_COMMAND(TalonCameraReadbackStep)(
-		[State, RTResource, bShouldEnqueue, FrameTimestamp, Quality, bNeedsLinearToSrgb](FRHICommandListImmediate& RHICmdList)
+		[State, RTResource, bShouldEnqueue, FrameTimestamp, Quality, bNeedsLinearToSrgb, bTcpEnabled, RtpCfg = MoveTemp(RtpCfg)](FRHICommandListImmediate& RHICmdList) mutable
 		{
 			if (State->bShuttingDown.Load())
 			{
@@ -543,7 +1180,7 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 					{
 						State->bEncodeBusy.Store(true);
 						AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask,
-							[State, Pixels = MoveTemp(PackedPixels), W, H, RgbFormat, Ts, Quality, bNeedsLinearToSrgb]() mutable
+							[State, Pixels = MoveTemp(PackedPixels), W, H, RgbFormat, Ts, Quality, bNeedsLinearToSrgb, bTcpEnabled, RtpCfg = MoveTemp(RtpCfg)]() mutable
 							{
 								if (!State->bShuttingDown.Load())
 								{
@@ -560,31 +1197,42 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 											Ptr[i + 3] = 255;
 										}
 									}
-									IImageWrapperModule* ImageWrapperModule = FModuleManager::GetModulePtr<IImageWrapperModule>(FName("ImageWrapper"));
-									TSharedPtr<IImageWrapper> JpegWrapper = ImageWrapperModule ? ImageWrapperModule->CreateImageWrapper(EImageFormat::JPEG) : nullptr;
-									if (JpegWrapper.IsValid() && JpegWrapper->SetRaw(Pixels.GetData(), Pixels.Num(), W, H, RgbFormat, 8))
+
+									// Primary output: low-latency H.264 RTP/UDP stream via FFmpeg
+									if (RtpCfg.bEnabled)
 									{
-										const TArray64<uint8>& JpegBytes = JpegWrapper->GetCompressed(Quality);
-										if (JpegBytes.Num() > 0 && JpegBytes.Num() <= INT32_MAX - 28)
+										State->SendFrameToRtp(Pixels.GetData(), Pixels.Num(), W, H, RgbFormat, RtpCfg);
+									}
+
+									// Optional legacy TCP JPEG output: only encode when a TCP client is actively connected
+									if (bTcpEnabled && State->ConnectedClientCount.Load() > 0)
+									{
+										IImageWrapperModule* ImageWrapperModule = FModuleManager::GetModulePtr<IImageWrapperModule>(FName("ImageWrapper"));
+										TSharedPtr<IImageWrapper> JpegWrapper = ImageWrapperModule ? ImageWrapperModule->CreateImageWrapper(EImageFormat::JPEG) : nullptr;
+										if (JpegWrapper.IsValid() && JpegWrapper->SetRaw(Pixels.GetData(), Pixels.Num(), W, H, RgbFormat, 8))
 										{
-											const uint32 Seq = State->FrameSeq.IncrementExchange() + 1;
-											const uint32 JpegSize = static_cast<uint32>(JpegBytes.Num());
-											const int32 PacketLen = 28 + static_cast<int32>(JpegSize);
+											const TArray64<uint8>& JpegBytes = JpegWrapper->GetCompressed(Quality);
+											if (JpegBytes.Num() > 0 && JpegBytes.Num() <= INT32_MAX - 28)
+											{
+												const uint32 Seq = State->FrameSeq.IncrementExchange() + 1;
+												const uint32 JpegSize = static_cast<uint32>(JpegBytes.Num());
+												const int32 PacketLen = 28 + static_cast<int32>(JpegSize);
 
-											TArray<uint8> Packet;
-											Packet.SetNumUninitialized(PacketLen);
-											uint8* Hdr = Packet.GetData();
-											Hdr[0] = 'T'; Hdr[1] = 'J'; Hdr[2] = 'P'; Hdr[3] = 'G';
-											WriteBE32(Hdr + 4, Seq);
-											WriteBE64Double(Hdr + 8, Ts);
-											WriteBE16(Hdr + 16, static_cast<uint16>(W));
-											WriteBE16(Hdr + 18, static_cast<uint16>(H));
-											WriteBE32(Hdr + 20, JpegSize);
-											WriteBE32(Hdr + 24, 1u); // bit 0 = IMX477 distorted stream
-											FMemory::Memcpy(Hdr + 28, JpegBytes.GetData(), JpegSize);
+												TArray<uint8> Packet;
+												Packet.SetNumUninitialized(PacketLen);
+												uint8* Hdr = Packet.GetData();
+												Hdr[0] = 'T'; Hdr[1] = 'J'; Hdr[2] = 'P'; Hdr[3] = 'G';
+												WriteBE32(Hdr + 4, Seq);
+												WriteBE64Double(Hdr + 8, Ts);
+												WriteBE16(Hdr + 16, static_cast<uint16>(W));
+												WriteBE16(Hdr + 18, static_cast<uint16>(H));
+												WriteBE32(Hdr + 20, JpegSize);
+												WriteBE32(Hdr + 24, 1u); // bit 0 = IMX477 distorted stream
+												FMemory::Memcpy(Hdr + 28, JpegBytes.GetData(), JpegSize);
 
-											State->LastJpegBytes.Store(static_cast<int32>(JpegSize));
-											State->BroadcastPacket(Packet.GetData(), PacketLen);
+												State->LastJpegBytes.Store(static_cast<int32>(JpegSize));
+												State->BroadcastPacket(Packet.GetData(), PacketLen);
+											}
 										}
 									}
 								}
@@ -646,6 +1294,21 @@ int32 ATalonCameraStreamActor::GetFramesSentCount() const
 int32 ATalonCameraStreamActor::GetLastJpegSizeBytes() const
 {
 	return SharedState.IsValid() ? SharedState->LastJpegBytes.Load() : 0;
+}
+
+bool ATalonCameraStreamActor::IsRtpStreamRunning() const
+{
+	return SharedState.IsValid() ? SharedState->bRtpRunning.Load() : false;
+}
+
+int32 ATalonCameraStreamActor::GetRtpFramesSentCount() const
+{
+	return SharedState.IsValid() ? static_cast<int32>(SharedState->RtpFrameSeq.Load()) : 0;
+}
+
+FString ATalonCameraStreamActor::GetActiveRtpEncoderName() const
+{
+	return SharedState.IsValid() ? SharedState->GetActiveEncoderNameCopy() : FString();
 }
 
 bool ATalonCameraStreamActor::SaveTestJpeg(const FString& FilePath)

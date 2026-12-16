@@ -1,19 +1,23 @@
 """
-talon 1400 — unreal engine -> ros 2 test receiver (udp 6-dof telemetry + synthetic sensors + tcp jpeg camera)
+talon 1400 — unreal engine -> ros 2 test receiver (udp 6-dof telemetry + synthetic sensors + rtp/udp h.264 / legacy tcp jpeg camera)
 
 connects to:
-  - tcp camera stream:  ATalonCameraStreamActor (default host:5510, 28-byte 'TJPG' header + jpeg)
-  - udp telemetry out:  ATalonFlightBridgeActor (default 0.0.0.0:5506, compact utf-8 json)
+  - primary rtp/udp h.264 camera: ATalonCameraStreamActor (default 0.0.0.0:5600, RFC 6184 PT=96)
+  - legacy  tcp jpeg camera:      ATalonCameraStreamActor (--transport tcp, default host:5510, 28-byte 'TJPG' header + jpeg)
+  - udp telemetry out:            ATalonFlightBridgeActor (default 0.0.0.0:5506, compact utf-8 json)
 
 examples:
-  # localhost test (camera + telemetry + synthetic sensors)
-  Sim/.venv/bin/python Sim/receive_from_unreal.py --save-frame Sim/results/tcp_live_frame.jpg
+  # rtp/udp h.264 test on ubuntu vm / localhost (decode + save frame + telemetry)
+  Sim/.venv/bin/python Sim/receive_from_unreal.py --transport rtp --rtp-port 5600 --save-frame Sim/results/rtp_live_frame.jpg
+
+  # raw rtp/udp packet inspector (no gstreamer/ffmpeg needed — checks packets, pt=96, seq loss, kbps)
+  Sim/.venv/bin/python Sim/receive_from_unreal.py --transport rtp --rtp-inspect-only --rtp-port 5600
+
+  # legacy tcp jpeg test
+  Sim/.venv/bin/python Sim/receive_from_unreal.py --transport tcp --host 192.168.56.1 --cam-port 5510 --save-frame Sim/results/tcp_live_frame.jpg
 
   # telemetry & synthetic sensor verification only (no camera connection needed)
   Sim/.venv/bin/python Sim/receive_from_unreal.py --telemetry-only --record-jsonl Sim/results/live_sensors.jsonl
-
-  # remote test over tailscale (unreal running on mac with tailscale ip 100.x.y.z)
-  Sim/.venv/bin/python Sim/receive_from_unreal.py --host 100.x.y.z --cam-port 5510 --tel-port 5506
 """
 import argparse
 import json
@@ -25,6 +29,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rtp_camera_receiver import RtpH264Receiver, encode_bgr_to_jpeg, parse_rtp_header
 from sensor_models import SensorNoiseConfig, SyntheticSensorSuite, extract_canonical_state
 
 HEADER_FMT = "!4sIdHHII"  # magic(4), seq(u32), ts(f64), w(u16), h(u16), jpeg_size(u32), flags(u32)
@@ -100,15 +105,139 @@ def udp_telemetry_listener(
         sock.close()
 
 
+def _save_bgr_frame(path: str, bgr_bytes: bytes, w: int, h: int, quality: int = 90) -> bool:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".jpg", ".jpeg"):
+        jpeg_bytes = encode_bgr_to_jpeg(bgr_bytes, w, h, quality=quality)
+        if jpeg_bytes:
+            with open(path, "wb") as f:
+                f.write(jpeg_bytes)
+            return True
+    try:
+        import cv2  # type: ignore
+        import numpy as np
+
+        img = np.frombuffer(bgr_bytes, dtype=np.uint8).reshape((h, w, 3))
+        return bool(cv2.imwrite(path, img))
+    except Exception:
+        pass
+    try:
+        from PIL import Image  # type: ignore
+
+        Image.frombytes("RGB", (w, h), bgr_bytes, "raw", "BGR").save(path)
+        return True
+    except Exception:
+        # Pure-stdlib PPM fallback if neither cv2 nor Pillow is installed
+        ppm_path = path if ext == ".ppm" else f"{path}.ppm"
+        rgb = bytearray(len(bgr_bytes))
+        rgb[0::3] = bgr_bytes[2::3]
+        rgb[1::3] = bgr_bytes[1::3]
+        rgb[2::3] = bgr_bytes[0::3]
+        with open(ppm_path, "wb") as f:
+            f.write(f"P6\n{w} {h}\n255\n".encode("ascii"))
+            f.write(rgb)
+        return True
+
+
+def _run_rtp_packet_inspector(bind_ip: str, port: int, state: dict, stop_evt: threading.Event, duration: float) -> int:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
+    except OSError:
+        pass
+    sock.bind((bind_ip, port))
+    sock.settimeout(0.25)
+    print(f"inspecting raw rtp/udp packets on {bind_ip}:{port} ...")
+
+    t_start = time.perf_counter()
+    t_last_log = t_start
+    total_packets = 0
+    total_frames = 0
+    pkts_in_win = 0
+    bytes_in_win = 0
+    frames_in_win = 0
+    drops_in_win = 0
+    last_seq = None
+    last_pt = -1
+
+    try:
+        while not stop_evt.is_set():
+            now = time.perf_counter()
+            if duration > 0 and (now - t_start) >= duration:
+                break
+            try:
+                data, _ = sock.recvfrom(65536)
+            except socket.timeout:
+                data = None
+
+            if data:
+                hdr = parse_rtp_header(data)
+                if hdr is not None:
+                    total_packets += 1
+                    pkts_in_win += 1
+                    bytes_in_win += len(data)
+                    last_pt = hdr.payload_type
+                    if last_seq is not None:
+                        gap = (hdr.seq - last_seq) & 0xFFFF
+                        if 1 < gap < 1000:
+                            drops_in_win += gap - 1
+                    last_seq = hdr.seq
+                    if hdr.marker:
+                        total_frames += 1
+                        frames_in_win += 1
+
+            now = time.perf_counter()
+            if (now - t_last_log) >= 1.0:
+                dt = now - t_last_log
+                fps = frames_in_win / dt
+                kbps = (bytes_in_win * 8.0) / (dt * 1000.0)
+                tel = state["telemetry"]
+                sens = state["sensors"]
+                tel_str = format_telemetry_summary(tel, sens) if (tel and sens) else "tel: waiting..."
+                if pkts_in_win > 0:
+                    print(
+                        f"[rtp-raw] {fps:4.1f} fps | {pkts_in_win:4d} pkt/s | {kbps:6.0f} kbps | "
+                        f"pt={last_pt} | seq={last_seq} | drops={drops_in_win} | {tel_str}"
+                    )
+                else:
+                    print(f"[rtp-raw] waiting for RTP/UDP packets on {bind_ip}:{port} ... | {tel_str}")
+                pkts_in_win = 0
+                bytes_in_win = 0
+                frames_in_win = 0
+                drops_in_win = 0
+                t_last_log = now
+    finally:
+        sock.close()
+    return total_frames
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Talon 1400 Unreal -> ROS 2 TCP JPEG + UDP Telemetry/Sensor Receiver")
-    parser.add_argument("--host", default="127.0.0.1", help="Unreal Engine host IP (localhost or Tailscale IP)")
-    parser.add_argument("--cam-port", type=int, default=5510, help="TCP JPEG camera port (default 5510)")
+    parser = argparse.ArgumentParser(
+        description="Talon 1400 Unreal -> ROS 2 RTP/UDP H.264 (or legacy TCP JPEG) + UDP Telemetry/Sensor Receiver"
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("rtp", "tcp"),
+        default="rtp",
+        help="Camera transport protocol: 'rtp' (default, UDP H.264 port 5600) or 'tcp' (legacy JPEG port 5510)",
+    )
+    parser.add_argument("--rtp-port", type=int, default=5600, help="Local UDP port for H.264 RTP stream (default 5600)")
+    parser.add_argument("--rtp-bind", default="0.0.0.0", help="Local UDP bind address for RTP stream (default 0.0.0.0)")
+    parser.add_argument("--rtp-payload-type", type=int, default=96, help="RTP H.264 payload type (default 96)")
+    parser.add_argument("--rtp-jitter-ms", type=int, default=15, help="GStreamer rtpjitterbuffer latency ms (default 15)")
+    parser.add_argument("--rtp-decoder", default="auto", choices=("auto", "gi", "gst-cli", "ffmpeg"), help="RTP decoder backend")
+    parser.add_argument("--rtp-width", type=int, default=1280, help="Expected width for CLI decoder backends (default 1280)")
+    parser.add_argument("--rtp-height", type=int, default=960, help="Expected height for CLI decoder backends (default 960)")
+    parser.add_argument("--rtp-inspect-only", action="store_true", help="Inspect raw RTP/UDP packets without decoding video")
+    parser.add_argument("--host", default="192.168.56.1", help="Unreal Engine host IP for legacy TCP mode (default 192.168.56.1)")
+    parser.add_argument("--cam-port", type=int, default=5510, help="Legacy TCP JPEG camera port (default 5510)")
     parser.add_argument("--tel-port", type=int, default=5506, help="Local UDP telemetry listen port (default 5506)")
     parser.add_argument("--tel-bind", default="0.0.0.0", help="Local UDP bind address (default 0.0.0.0)")
-    parser.add_argument("--save-frame", default="", help="Optional path to save one received JPEG frame")
+    parser.add_argument("--save-frame", default="", help="Optional path to save one received frame (.jpg/.png)")
     parser.add_argument("--record-jsonl", default="", help="Optional JSONL path to log telemetry + synthetic sensors")
-    parser.add_argument("--telemetry-only", action="store_true", help="Listen to UDP telemetry & sensors only (skip TCP camera)")
+    parser.add_argument("--telemetry-only", action="store_true", help="Listen to UDP telemetry & sensors only (skip camera)")
     parser.add_argument("--no-sensor-noise", action="store_true", help="Disable synthetic sensor noise (ground-truth sensors)")
     parser.add_argument("--enable-pitot", action="store_true", help="Enable optional synthetic pitot sensor (off by default)")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic PRNG seed for synthetic sensor noise")
@@ -153,8 +282,46 @@ def main():
                     else:
                         print("[tel] waiting for UDP telemetry packets...")
                 time.sleep(0.05)
+        elif args.transport == "rtp" and args.rtp_inspect_only:
+            total_frames = _run_rtp_packet_inspector(args.rtp_bind, args.rtp_port, state, stop_evt, args.duration)
+        elif args.transport == "rtp":
+            receiver = RtpH264Receiver(
+                port=args.rtp_port,
+                bind_address=args.rtp_bind,
+                payload_type=args.rtp_payload_type,
+                jitter_ms=args.rtp_jitter_ms,
+                decoder=args.rtp_decoder,
+                expected_width=args.rtp_width,
+                expected_height=args.rtp_height,
+            )
+            print(f"listening rtp/udp h.264 camera stream on {args.rtp_bind}:{args.rtp_port} (decoder={args.rtp_decoder}) ...")
+            if args.duration > 0:
+                threading.Timer(args.duration, stop_evt.set).start()
+            for w, h, bgr_bytes in receiver.iter_frames(stop_evt):
+                if args.duration > 0 and (time.perf_counter() - t_start) >= args.duration:
+                    break
+                total_frames += 1
+                frames_in_window += 1
+
+                if args.save_frame and not saved_once:
+                    if _save_bgr_frame(args.save_frame, bgr_bytes, w, h):
+                        saved_once = True
+                        print(f"\nsaved decoded rtp frame -> {args.save_frame} ({w}x{h} bgr8, frame={total_frames})")
+
+                now = time.perf_counter()
+                if (now - t_last_log) >= 1.0:
+                    fps = frames_in_window / (now - t_last_log)
+                    frames_in_window = 0
+                    t_last_log = now
+                    tel = state["telemetry"]
+                    sens = state["sensors"]
+                    tel_str = format_telemetry_summary(tel, sens) if (tel and sens) else "tel: waiting..."
+                    print(
+                        f"[rtp-cam:{receiver.active_backend}] {fps:4.1f} fps | {w}x{h} bgr8 | "
+                        f"frames={total_frames} | {tel_str}"
+                    )
         else:
-            print(f"connecting tcp camera stream at {args.host}:{args.cam_port} ...")
+            print(f"connecting legacy tcp camera stream at {args.host}:{args.cam_port} ...")
             while not stop_evt.is_set():
                 if args.duration > 0 and (time.perf_counter() - t_start) >= args.duration:
                     break
