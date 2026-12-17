@@ -75,9 +75,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|FlightBridge") float StandbyPitchDeg = 12.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|FlightBridge") float ConnectionTimeoutSec = 0.75f;
 
-	// Outbound Unreal -> ROS 2 UDP JSON telemetry stream (Tailscale / LAN / localhost ready)
+	// Outbound Unreal -> ROS 2 UDP JSON telemetry stream (Ubuntu / LAN / Tailscale / localhost ready)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") bool bEnableRosTelemetryOut = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") FString RosTelemetryTargetIp = TEXT("100.88.98.31");
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") FString RosTelemetryTargetIp = TEXT("192.168.56.101");
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") int32 RosTelemetryTargetPort = 5506;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") float RosTelemetryRateHz = 50.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") bool bRosTelemetryUseEnu = false;

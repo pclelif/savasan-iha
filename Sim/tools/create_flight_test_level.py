@@ -292,13 +292,13 @@ try:
     bridge.set_editor_property("standby_alt_cm", 200.0)
     bridge.set_editor_property("standby_pitch_deg", 12.0)
     bridge.set_editor_property("enable_ros_telemetry_out", True)
-    bridge.set_editor_property("ros_telemetry_target_ip", "100.88.98.31")
+    bridge.set_editor_property("ros_telemetry_target_ip", "192.168.56.101")
     bridge.set_editor_property("ros_telemetry_target_port", 5506)
     bridge.set_editor_property("ros_telemetry_rate_hz", 50.0)
     bridge.set_editor_property("ros_telemetry_use_enu", False)
     bridge.set_editor_property("target_aircraft", aircraft)
     bridge.set_editor_property("chase_camera_actor", chase_cam)
-    log("Spawned & wired ATalonFlightBridgeActor (UDP 0.0.0.0:5505 in -> 100.88.98.31:5506 out)")
+    log("Spawned & wired ATalonFlightBridgeActor (UDP 0.0.0.0:5505 in -> 192.168.56.101:5506 out)")
 
     # Create/update a 1280x960 (4:3) stream target. Captures run at 25 Hz, so the
     # higher sampling resolution does not incur the old one-capture-per-game-frame cost.
