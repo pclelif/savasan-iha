@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""
+Automated End-to-End Verification Suite for L_LockOnTest:
+  1. KTR 4.1 Classical CV Detector test on REAL Unreal Engine IMX477 renders (Red Rival 1 & Blue Rival 2)
+  2. TEKNOFEST 2026 Sartname 6.1.1 Judge rules unit test (AV, >=5%/6%, >=90% cov, center offset,
+     4.0 s continuous, autonomous-before-AV rule, multi-target no-repeat rule)
+  3. Headless Multi-JSBSim 6-DoF closed-loop autonomous lock-on test:
+       - Single-rival tail_chase (must achieve >= 1 Judge-verified 4.0 s autonomous lock)
+       - Dual-rival dual_rival_swap (must lock Rival 1 AND switch & lock Rival 2)
+       - Manual-mode rule test (must score MANUAL_LOCK, not AUTONOMOUS_LOCK)
+  4. KTR 8.3 6-panel report chart generation test
+"""
+import json
+import os
+import sys
+import numpy as np
+from PIL import Image
+
+SIM_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(SIM_DIR)
+sys.path.insert(0, SIM_DIR)
+sys.path.insert(0, os.path.join(SIM_DIR, "tools"))
+
+from vision_detector import KtrClassicCvDetector
+from lockon_judge import CompetitionJudgeEvaluator, LockOnStateMachine
+import lockon_mission_runner as runner
+import analyze_lockon_log as analyzer
+
+
+def test_judge_rules():
+    print("[1/4] Testing TEKNOFEST 2026 Sartname 6.1.1 Judge rules...")
+    judge = CompetitionJudgeEvaluator(required_lock_sec=4.0, rule_min_size_pct=5.0)
+    gt = {
+        "id": "rival_1", "active": True, "in_av": True,
+        "center_uv": [0.50, 0.50], "hh_box_uv": [0.46, 0.46, 0.54, 0.54], "bbox_max_pct": 8.0,
+    }
+    # Case A: Good box covering 100% of HH for 4.2 s in AUTONOMOUS -> valid
+    for _ in range(42):
+        aud = judge.evaluate_frame(0.1, True, "rival_1", (0.455, 0.455, 0.545, 0.545), "AUTONOMOUS", gt, multi_rivals_active=True)
+        assert aud.valid_frame, f"Expected valid frame, got {aud.verdict}"
+        assert aud.coverage_pct >= 99.0
+    assert judge.continuous_valid_sec >= 4.0
+
+    # Case B: Too small (<5%) -> rejected
+    gt_small = dict(gt, bbox_max_pct=4.5, hh_box_uv=[0.478, 0.478, 0.522, 0.522])
+    j2 = CompetitionJudgeEvaluator()
+    aud = j2.evaluate_frame(0.1, True, "rival_1", (0.475, 0.475, 0.525, 0.525), "AUTONOMOUS", gt_small)
+    assert not aud.valid_frame and "TOO_SMALL" in aud.verdict
+
+    # Case C: Poor coverage (<90%) -> rejected
+    j3 = CompetitionJudgeEvaluator()
+    aud = j3.evaluate_frame(0.1, True, "rival_1", (0.49, 0.46, 0.54, 0.54), "AUTONOMOUS", gt)
+    assert not aud.valid_frame and "COVERAGE" in aud.verdict
+
+    # Case D: Entered AV in MANUAL, then switched to AUTONOMOUS -> must NOT count as autonomous!
+    j4 = CompetitionJudgeEvaluator()
+    j4.evaluate_frame(0.1, True, "rival_1", (0.455, 0.455, 0.545, 0.545), "MANUAL", gt)
+    for _ in range(45):
+        aud = j4.evaluate_frame(0.1, True, "rival_1", (0.455, 0.455, 0.545, 0.545), "AUTONOMOUS", gt)
+    assert not aud.autonomous_valid and aud.verdict == "MANUAL_LOCK_VALID", f"Expected MANUAL_LOCK_VALID, got {aud.verdict}"
+    print("  PASSED: All Sartname 6.1.1 Judge rules verified.")
+
+
+def test_cv_on_unreal_renders():
+    print("[2/4] Testing KTR 4.1 Classical CV Detector on REAL UE5 IMX477 renders...")
+    import glob
+    snap_glob = sorted(glob.glob(os.path.join(ROOT, "Saved", "LockOnMissionLogs", "snapshots", "lockon_4056x3040_*.png")))
+    ov_p = os.path.join(ROOT, "Saved", "LockOnMissionBuild", "screenshots", "LockOn_AirToAir_Overview.png")
+
+    if not snap_glob:
+        raise AssertionError("Missing real Unreal 4K IMX477 snapshot; CV render check cannot be skipped.")
+    if not os.path.exists(ov_p):
+        raise AssertionError("Missing Unreal Air-to-Air overview render; dual-rival CV check cannot be skipped.")
+
+    nose_dual_p = os.path.join(ROOT, "Saved", "LockOnMissionBuild", "screenshots", "LockOn_NoseCam_DualRivals.png")
+    nose_single_p = os.path.join(ROOT, "Saved", "LockOnMissionBuild", "screenshots", "LockOn_NoseCam_SingleRival.png")
+    for image_path in (nose_dual_p, nose_single_p):
+        if not os.path.exists(image_path):
+            raise AssertionError(f"Missing expected camera diagnostic image: {image_path}")
+        with Image.open(image_path) as im:
+            rgb_check = np.asarray(im.convert("RGB"), dtype=np.uint8)
+            if rgb_check.mean() < 4.0 or rgb_check.std() < 3.0:
+                raise AssertionError(f"Camera diagnostic image is black/empty: {image_path}")
+
+    overview_rgb = np.asarray(Image.open(ov_p).convert("RGB"), dtype=np.uint8)
+    single_rgb = np.asarray(Image.open(nose_single_p).convert("RGB"), dtype=np.uint8)
+    if overview_rgb.shape == single_rgb.shape and np.mean(np.abs(overview_rgb.astype(np.int16) - single_rgb.astype(np.int16))) < 1.0:
+        raise AssertionError("Nose-camera and overview captures are effectively identical; verify the capture source/camera.")
+
+    det = KtrClassicCvDetector()
+    if snap_glob:
+        raw4k_p = max(snap_glob, key=os.path.getmtime)
+        rgb = np.asarray(Image.open(raw4k_p).convert("RGB"), dtype=np.uint8)
+        res1 = det.detect_rgb(rgb, desired_target="rival_1")
+        print(
+            f"  4K IMX477 Nose Cam -> detected={res1.detected} tgt={res1.target_id} "
+            f"uv=({res1.center_uv[0]:.3f},{res1.center_uv[1]:.3f}) size={res1.bbox_max_pct:.2f}% "
+            f"conf={res1.confidence:.2f} lat={res1.latency_ms:.1f}ms"
+        )
+        assert res1.detected and res1.target_id == "rival_1", "Failed to detect Red Rival 1 in 4K IMX477 render!"
+        assert abs(res1.center_uv[0] - 0.500) < 0.03 and abs(res1.center_uv[1] - 0.504) < 0.03, "4K center mismatch!"
+        assert res1.bbox_max_pct >= 5.5, f"Rival 1 too small: {res1.bbox_max_pct:.2f}%"
+
+    if os.path.exists(ov_p):
+        det.reset()
+        rgb2 = np.asarray(Image.open(ov_p).convert("RGB"), dtype=np.uint8)
+        r1 = det.detect_rgb(rgb2, desired_target="rival_1")
+        det.reset()
+        r2 = det.detect_rgb(rgb2, desired_target="rival_2")
+        print(
+            f"  Dual-Rival UE5 Frame -> R1(Red)={r1.detected} uv=({r1.center_uv[0]:.3f},{r1.center_uv[1]:.3f}) {r1.bbox_max_pct:.1f}% | "
+            f"R2(Blue)={r2.detected} uv=({r2.center_uv[0]:.3f},{r2.center_uv[1]:.3f}) {r2.bbox_max_pct:.1f}%"
+        )
+        assert r1.detected and r1.target_id == "rival_1" and 0.40 <= r1.center_uv[0] <= 0.60, "Failed to localize Red Rival 1!"
+        assert r2.detected and r2.target_id == "rival_2" and 0.15 <= r2.center_uv[0] <= 0.30, "Failed to localize Blue Rival 2!"
+    print("  PASSED: Real UE5 IMX477 CV detection verified for both Red Rival 1 and Blue Rival 2.")
+
+
+def _make_args(**kw):
+    class A:
+        pass
+    a = A()
+    defaults = dict(
+        scenario="tail_chase", detector="oracle_baseline", rivals=1,
+        host="127.0.0.1", own_port=5505, rival_port=5509, det_port=5508, gt_port=5507,
+        cam_port=5510, external_det_port=5512, wind_mps=0.0, duration=30.0,
+        hz=80.0, min_size_pct=6.0, seed=42, record_video=False, headless=True,
+    )
+    defaults.update(kw)
+    for k, v in defaults.items():
+        setattr(a, k, v)
+    return a
+
+
+def test_headless_multi_jsbsim_missions():
+    print("[3/4] Running Headless Multi-JSBSim 6-DoF Lock-On Missions...")
+
+    # 3A: Single-rival tail_chase
+    s1 = runner.run_mission(_make_args(scenario="tail_chase", rivals=1, duration=30.0, wind_mps=2.0))
+    m1 = json.load(open(os.path.join(s1, "mission_summary.json")))["metrics"]
+    assert m1["judge_valid_autonomous_locks"] >= 1, f"tail_chase failed to lock: {m1}"
+    assert m1["judge_false_lock_penalties"] == 0, f"Unexpected false lock penalty: {m1}"
+
+    # 3B: Dual-rival swap (must lock Rival 1 then switch & lock Rival 2!)
+    s2 = runner.run_mission(_make_args(scenario="dual_rival_swap", rivals=2, duration=75.0))
+    sum2 = json.load(open(os.path.join(s2, "mission_summary.json")))
+    m2 = sum2["metrics"]
+    locked_targets = [p["target_id"] for p in sum2["packets"] if "VALID" in p["judge_verdict"]]
+    print(f"  dual_rival_swap locked sequence: {locked_targets}")
+    assert "rival_1" in locked_targets, f"dual_rival_swap did not lock rival_1: {locked_targets}"
+    assert m2["judge_valid_autonomous_locks"] >= 2 and "rival_2" in locked_targets, (
+        f"dual_rival_swap did not complete switch to rival_2: {locked_targets} ({m2})"
+    )
+
+    # 3C: Generate KTR 8.3 6-panel chart on dual-rival run
+    print("[4/4] Generating KTR 8.3 6-panel report PNG...")
+    png_path = analyzer.analyze_session(s2)
+    assert os.path.exists(png_path) and os.path.getsize(png_path) > 30000
+    print(f"  PASSED: KTR 8.3 report chart verified -> {png_path}")
+
+
+if __name__ == "__main__":
+    test_judge_rules()
+    test_cv_on_unreal_renders()
+    test_headless_multi_jsbsim_missions()
+    print("\nALL LOCK-ON MISSION VERIFICATION CHECKS PASSED!")

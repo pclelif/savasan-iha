@@ -2,11 +2,13 @@
 talon 1400 — ros 2 bridge node (unreal engine 5.7 -> ros 2 humble / jazzy)
 
 receives:
-  - tcp jpeg camera stream from unreal (default host:5510, 28-byte 'TJPG' header + jpeg)
+  - primary: rtp/udp h.264 camera stream from unreal (default 0.0.0.0:5600, RFC 6184 PT=96)
+  - legacy:  tcp jpeg camera stream from unreal (optional: -p camera_transport:=tcp_jpeg, port 5510)
   - udp json 6-dof flight telemetry from unreal (default 0.0.0.0:5506)
 
 publishes (all camera + standard REP-103 ENU/FLU sensor & state topics):
-  - /camera/image_raw/compressed  (sensor_msgs/msg/CompressedImage, jpeg)
+  - /camera/image_raw             (sensor_msgs/msg/Image, bgr8 — primary decoded stream in rtp_h264 mode)
+  - /camera/image_raw/compressed  (sensor_msgs/msg/CompressedImage, jpeg — auto-encoded when subscribed, e.g. rqt_image_view)
   - /camera/camera_info           (sensor_msgs/msg/CameraInfo, scaled imx477)
   - /talon/pose                   (geometry_msgs/msg/PoseStamped, world ENU / body FLU)
   - /talon/odom                   (nav_msgs/msg/Odometry, ENU pose + FLU linear & angular vel)
@@ -18,9 +20,13 @@ publishes (all camera + standard REP-103 ENU/FLU sensor & state topics):
   - /talon/sensors_json           (std_msgs/msg/String, full synthetic sensor snapshot)
   - /talon/telemetry_json         (std_msgs/msg/String, raw Unreal UDP 5506 JSON)
 
-run on ubuntu ros 2 machine (example with tailscale ip):
-  python3 ros2_unreal_bridge_node.py --ros-args -p unreal_host:=100.x.y.z -p cam_port:=5510 -p tel_port:=5506
+run on ubuntu 24.04 ros 2 jazzy vm (VirtualBox Host-Only 192.168.56.101):
+  python3 Sim/ros2_unreal_bridge_node.py --ros-args -p camera_transport:=rtp_h264 -p rtp_port:=5600 -p tel_port:=5506
+
+legacy tcp jpeg fallback:
+  python3 Sim/ros2_unreal_bridge_node.py --ros-args -p camera_transport:=tcp_jpeg -p unreal_host:=192.168.56.1 -p cam_port:=5510 -p tel_port:=5506
 """
+from array import array
 import json
 import math
 import os
@@ -31,6 +37,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rtp_camera_receiver import RtpH264Receiver, encode_bgr_to_jpeg
 from sensor_models import (
     SensorNoiseConfig,
     SyntheticSensorSuite,
@@ -42,11 +49,12 @@ import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import (
     CameraInfo,
     CompressedImage,
     FluidPressure,
+    Image,
     Imu,
     MagneticField,
     NavSatFix,
@@ -57,6 +65,12 @@ from std_msgs.msg import Float32, String
 HEADER_FMT = "!4sIdHHII"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)  # 28 bytes
 DEG_TO_RAD = math.pi / 180.0
+
+
+def _bytes_to_uint8_array(data: bytes) -> array:
+    arr = array("B")
+    arr.frombytes(data)
+    return arr
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -96,8 +110,25 @@ def make_imx477_camera_info(width: int, height: int, stamp, frame_id: str) -> Ca
 class TalonUnrealBridgeNode(Node):
     def __init__(self):
         super().__init__("talon_unreal_bridge")
-        self.declare_parameter("unreal_host", "127.0.0.1")
+        # Camera transport parameters (default: low-latency H.264 RTP/UDP on port 5600)
+        self.declare_parameter("camera_transport", "rtp_h264")  # "rtp_h264" or "tcp_jpeg"
+        self.declare_parameter("rtp_port", 5600)
+        self.declare_parameter("rtp_bind", "0.0.0.0")
+        self.declare_parameter("rtp_payload_type", 96)
+        self.declare_parameter("rtp_jitter_ms", 15)
+        self.declare_parameter("rtp_decoder", "auto")  # "auto", "gi", "gst-cli", "ffmpeg"
+        self.declare_parameter("rtp_width", 1280)
+        self.declare_parameter("rtp_height", 960)
+        self.declare_parameter("publish_raw", True)
+        # "auto" = only encode/publish /camera/image_raw/compressed when someone subscribes (e.g. rqt_image_view)
+        self.declare_parameter("compressed_mode", "auto")  # "auto", "always", "never"
+        self.declare_parameter("compressed_jpeg_quality", 85)
+
+        # Legacy TCP JPEG parameters (used when camera_transport == "tcp_jpeg")
+        self.declare_parameter("unreal_host", "192.168.56.1")
         self.declare_parameter("cam_port", 5510)
+
+        # Telemetry & frames
         self.declare_parameter("tel_port", 5506)
         self.declare_parameter("camera_frame_id", "imx477_camera_optical_frame")
         self.declare_parameter("world_frame_id", "odom")
@@ -105,6 +136,18 @@ class TalonUnrealBridgeNode(Node):
         self.declare_parameter("enable_sensor_noise", True)
         self.declare_parameter("enable_pitot", False)
         self.declare_parameter("sensor_noise_seed", 42)
+
+        self.camera_transport = self.get_parameter("camera_transport").get_parameter_value().string_value.strip().lower()
+        self.rtp_port = self.get_parameter("rtp_port").get_parameter_value().integer_value
+        self.rtp_bind = self.get_parameter("rtp_bind").get_parameter_value().string_value
+        self.rtp_payload_type = self.get_parameter("rtp_payload_type").get_parameter_value().integer_value
+        self.rtp_jitter_ms = self.get_parameter("rtp_jitter_ms").get_parameter_value().integer_value
+        self.rtp_decoder = self.get_parameter("rtp_decoder").get_parameter_value().string_value
+        self.rtp_width = self.get_parameter("rtp_width").get_parameter_value().integer_value
+        self.rtp_height = self.get_parameter("rtp_height").get_parameter_value().integer_value
+        self.publish_raw = self.get_parameter("publish_raw").get_parameter_value().bool_value
+        self.compressed_mode = self.get_parameter("compressed_mode").get_parameter_value().string_value.strip().lower()
+        self.compressed_jpeg_quality = self.get_parameter("compressed_jpeg_quality").get_parameter_value().integer_value
 
         self.unreal_host = self.get_parameter("unreal_host").get_parameter_value().string_value
         self.cam_port = self.get_parameter("cam_port").get_parameter_value().integer_value
@@ -123,8 +166,15 @@ class TalonUnrealBridgeNode(Node):
         )
         self.sensors = SyntheticSensorSuite(self.sensor_cfg)
 
-        self.pub_img = self.create_publisher(CompressedImage, "/camera/image_raw/compressed", qos_profile_sensor_data)
-        self.pub_info = self.create_publisher(CameraInfo, "/camera/camera_info", qos_profile_sensor_data)
+        # Latest-frame-only QoS for camera topics to prevent DDS queue buildup
+        cam_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.pub_img_raw = self.create_publisher(Image, "/camera/image_raw", cam_qos)
+        self.pub_img = self.create_publisher(CompressedImage, "/camera/image_raw/compressed", cam_qos)
+        self.pub_info = self.create_publisher(CameraInfo, "/camera/camera_info", cam_qos)
         self.pub_pose = self.create_publisher(PoseStamped, "/talon/pose", qos_profile_sensor_data)
         self.pub_odom = self.create_publisher(Odometry, "/talon/odom", qos_profile_sensor_data)
         self.pub_imu = self.create_publisher(Imu, "/talon/imu", qos_profile_sensor_data)
@@ -139,18 +189,86 @@ class TalonUnrealBridgeNode(Node):
         self.pub_tel = self.create_publisher(String, "/talon/telemetry_json", 10)
 
         self.stop_evt = threading.Event()
-        self.cam_thread = threading.Thread(target=self._camera_loop, daemon=True)
+        self._warned_no_jpeg_encoder = False
+        cam_target = self._camera_loop_tcp if self.camera_transport in ("tcp", "tcp_jpeg") else self._camera_loop_rtp
+        self.cam_thread = threading.Thread(target=cam_target, daemon=True)
         self.tel_thread = threading.Thread(target=self._telemetry_loop, daemon=True)
         self.cam_thread.start()
         self.tel_thread.start()
 
+        if self.camera_transport in ("tcp", "tcp_jpeg"):
+            cam_desc = f"tcp_jpeg={self.unreal_host}:{self.cam_port}"
+        else:
+            cam_desc = (
+                f"rtp_h264={self.rtp_bind}:{self.rtp_port} (pt={self.rtp_payload_type}, "
+                f"jitter={self.rtp_jitter_ms}ms, decoder={self.rtp_decoder}, "
+                f"raw={self.publish_raw}, compressed={self.compressed_mode})"
+            )
         self.get_logger().info(
-            f"talon_unreal_bridge started | tcp cam={self.unreal_host}:{self.cam_port} | "
+            f"talon_unreal_bridge started | cam={cam_desc} | "
             f"udp tel=0.0.0.0:{self.tel_port} | sensor_noise={enable_noise} (seed={noise_seed}) | "
             f"pitot={self.enable_pitot}"
         )
 
-    def _camera_loop(self):
+    def _should_publish_compressed(self) -> bool:
+        if self.compressed_mode == "always":
+            return True
+        if self.compressed_mode == "never":
+            return False
+        return self.pub_img.get_subscription_count() > 0
+
+    def _camera_loop_rtp(self):
+        receiver = RtpH264Receiver(
+            port=self.rtp_port,
+            bind_address=self.rtp_bind,
+            payload_type=self.rtp_payload_type,
+            jitter_ms=self.rtp_jitter_ms,
+            decoder=self.rtp_decoder,
+            expected_width=self.rtp_width,
+            expected_height=self.rtp_height,
+            logger=self.get_logger(),
+        )
+        while not self.stop_evt.is_set() and rclpy.ok():
+            try:
+                for w, h, bgr_bytes in receiver.iter_frames(self.stop_evt):
+                    if self.stop_evt.is_set() or not rclpy.ok():
+                        break
+                    stamp = self.get_clock().now().to_msg()
+
+                    if self.publish_raw:
+                        raw_msg = Image()
+                        raw_msg.header.stamp = stamp
+                        raw_msg.header.frame_id = self.camera_frame_id
+                        raw_msg.height = h
+                        raw_msg.width = w
+                        raw_msg.encoding = "bgr8"
+                        raw_msg.is_bigendian = 0
+                        raw_msg.step = w * 3
+                        raw_msg.data = _bytes_to_uint8_array(bgr_bytes)
+                        self.pub_img_raw.publish(raw_msg)
+
+                    if self._should_publish_compressed():
+                        jpeg_bytes = encode_bgr_to_jpeg(bgr_bytes, w, h, self.compressed_jpeg_quality)
+                        if jpeg_bytes:
+                            comp_msg = CompressedImage()
+                            comp_msg.header.stamp = stamp
+                            comp_msg.header.frame_id = self.camera_frame_id
+                            comp_msg.format = "jpeg"
+                            comp_msg.data = _bytes_to_uint8_array(jpeg_bytes)
+                            self.pub_img.publish(comp_msg)
+                        elif not self._warned_no_jpeg_encoder:
+                            self.get_logger().warn(
+                                "Cannot publish /camera/image_raw/compressed: neither OpenCV (cv2) nor Pillow is installed."
+                            )
+                            self._warned_no_jpeg_encoder = True
+
+                    self.pub_info.publish(make_imx477_camera_info(w, h, stamp, self.camera_frame_id))
+            except Exception as exc:
+                if not self.stop_evt.is_set() and rclpy.ok():
+                    self.get_logger().warn(f"rtp h.264 camera receiver restarting ({exc})")
+                    time.sleep(1.5)
+
+    def _camera_loop_tcp(self):
         while not self.stop_evt.is_set() and rclpy.ok():
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3.0)
@@ -170,7 +288,7 @@ class TalonUnrealBridgeNode(Node):
                     msg.header.stamp = stamp
                     msg.header.frame_id = self.camera_frame_id
                     msg.format = "jpeg"
-                    msg.data = list(jpeg_bytes)
+                    msg.data = _bytes_to_uint8_array(jpeg_bytes)
                     self.pub_img.publish(msg)
                     self.pub_info.publish(make_imx477_camera_info(w, h, stamp, self.camera_frame_id))
             except Exception as exc:

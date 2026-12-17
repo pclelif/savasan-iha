@@ -78,6 +78,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|Camera") void ToggleCameraView();
 	UFUNCTION(BlueprintCallable, Category="Talon|Camera") void CancelCameraTransition();
 	UFUNCTION(BlueprintPure, Category="Talon|Camera") bool IsNoseCameraActive() const;
+	float GetCurrentAileronCmd() const { return CurrentAileron; }
+	float GetCurrentElevatorCmd() const { return CurrentElevator; }
+	float GetCurrentRudderCmd() const { return CurrentRudder; }
+	float GetCurrentThrottleNorm() const { return LiveThrottleNorm; }
 
 protected:
 	virtual void BeginPlay() override;

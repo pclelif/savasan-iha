@@ -32,7 +32,7 @@ Bu doküman, Talon 1400 simülasyon hattında (**JSBSim 6-DoF → Unreal Engine 
 
 ## 2. Sentetik Sensör Üretimi (`Sim/sensor_models.py`)
 
-Kamera görüntüsüne (`TCP 5510` JPEG + `CameraInfo`) paralel olarak tüm aviyonik sensör verileri deterministik tohumlu (`seed = 42`, gürültü aç/kapa destekli) `SyntheticSensorSuite` modülüyle üretilir.
+Kamera görüntüsüne (`RTP/UDP 5600` H.264 + `CameraInfo`; eski testler için opsiyonel `TCP 5510` JPEG) paralel olarak tüm aviyonik sensör verileri deterministik tohumlu (`seed = 42`, gürültü aç/kapa destekli) `SyntheticSensorSuite` modülüyle üretilir.
 
 > `[ASSUMPTION]` Aşağıdaki sensör gürültü ve sapma parametreleri genel otopilot-sınıfı (Pixhawk/MEMS) başlangıç varsayımlarıdır; herhangi bir teyit edilmemiş çip modelini iddia etmez ve fiziksel aviyonik envanteri/bench ölçümü tamamlandığında güncellenecektir.
 
@@ -43,7 +43,7 @@ Kamera görüntüsüne (`TCP 5510` JPEG + `CameraInfo`) paralel olarak tüm aviy
 | **Barometre** | Statik atmosfer basıncı (`Pa`) + ISA barometrik irtifa (`m`) | `/talon/baro/pressure` (`sensor_msgs/FluidPressure`) | $\sigma = 1.5\text{ Pa}$ ($\approx 0.13\text{ m}$), bias RW $0.05\text{ Pa}/\sqrt{\text{s}}$ |
 | **Manyetometre** | 3-eksen manyetik alan (`Tesla`, Ankara IGRF referansı $B_{NED} = (25.1, 2.6, 40.3)\,\mu\text{T}$) | `/talon/mag` (`sensor_msgs/MagneticField`) | $\sigma = 0.35\,\mu\text{T}$ |
 | **Pitot / Hava Hızı *(opsiyonel, varsayılan KAPALI)*** | Dinamik basınç (`qbar_pa`) + türetilmiş `IAS` (`m/s`) | `/talon/airspeed` (`std_msgs/Float32`, yalnızca `-p enable_pitot:=true` ile) | $\sigma_q = 1.2\text{ Pa}$ — uçakta harici pitot tüpü teyit edilmeden kapalı tutulur |
-| **Burun Kamera (IMX477)** | `1280 × 960` canlı JPEG (`TCP 5510`, 25 Hz) + `CameraInfo` | `/camera/image_raw/compressed`, `/camera/camera_info` | Parametrik `%15.5 < %16` radyal distorsiyon (`MI_IMX477_LensDistortion`) |
+| **Burun Kamera (IMX477)** | `1280 × 960` canlı H.264 (`RTP/UDP 5600`, 25 Hz, `4 Mbps`) + `CameraInfo` *(opsiyonel eski `TCP 5510` JPEG)* | `/camera/image_raw` (`bgr8`), `/camera/image_raw/compressed` *(abone varken)*, `/camera/camera_info` | Parametrik `%15.5 < %16` radyal distorsiyon (`MI_IMX477_LensDistortion`) |
 
 ---
 
@@ -72,11 +72,19 @@ Kamera görüntüsüne (`TCP 5510` JPEG + `CameraInfo`) paralel olarak tüm aviy
 # 2. macOS / harici alıcı ile canlı telemetri + sentetik sensör + kamera kontrolü
 ./Sim/run_receiver.sh --telemetry-only --record-jsonl Sim/results/live_sensors.jsonl
 
-# 3. Ubuntu ROS 2 köprüsü (kamera + tüm sensör & odometri topic'leri)
+# 3. Ubuntu 24.04 ROS 2 Jazzy köprüsü (RTP/UDP 5600 H.264 kamera + tüm sensör & odometri topic'leri)
+# GStreamer gereksinimleri (Ubuntu'da bir kez):
+# sudo apt install -y python3-gi gstreamer1.0-tools gstreamer1.0-plugins-base \
+#   gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 python3 Sim/ros2_unreal_bridge_node.py --ros-args \
-  -p unreal_host:=100.x.y.z -p cam_port:=5510 -p tel_port:=5506 \
+  -p camera_transport:=rtp_h264 -p rtp_port:=5600 -p tel_port:=5506 \
   -p enable_sensor_noise:=true -p sensor_noise_seed:=42
+
+# (Eski TCP JPEG yedeği gerekirse):
+# python3 Sim/ros2_unreal_bridge_node.py --ros-args \
+#   -p camera_transport:=tcp_jpeg -p unreal_host:=192.168.56.1 -p cam_port:=5510 -p tel_port:=5506
 
 # 4. Otomatik birim ve uçtan uca doğrulama testi
 Sim/.venv/bin/python Sim/test_sensors_and_telemetry.py
+Sim/.venv/bin/python Sim/test_rtp_camera_pipeline.py
 ```

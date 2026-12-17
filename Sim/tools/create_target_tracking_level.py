@@ -220,6 +220,7 @@ def create_natural_terrain_material():
     mel.connect_material_property(spec_node, "", unreal.MaterialProperty.MP_SPECULAR)
     mel.connect_material_property(metal_node, "", unreal.MaterialProperty.MP_METALLIC)
 
+    safe_set(mat, "used_with_nanite", True)
     mel.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat, False)
     log("Created & compiled M_TargetRange_Terrain (UE5 native height + slope + noise biome shader)")

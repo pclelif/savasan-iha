@@ -1,6 +1,9 @@
 #include "TalonControlsComponent.h"
 #include "STalonFlightHud.h"
 #include "TalonTargetTrackingManager.h"
+#include "TalonLockOnMissionManager.h"
+#include "TalonHssFailsafeManager.h"
+#include "TalonKamikazeMissionManager.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -402,7 +405,7 @@ void UTalonControlsComponent::UpdateDebugText()
 	{
 		const FString MapName = World->GetMapName();
 		T.bCameraTestMode = MapName.Contains(TEXT("L_CameraTest"));
-		T.bFlightSimMode = MapName.Contains(TEXT("L_FlightTest")) || MapName.Contains(TEXT("L_TargetTrackingTest")) || bLiveBridgeConnected;
+		T.bFlightSimMode = MapName.Contains(TEXT("L_FlightTest")) || MapName.Contains(TEXT("L_TargetTrackingTest")) || MapName.Contains(TEXT("L_LockOn")) || MapName.Contains(TEXT("L_Kamikaze")) || bLiveBridgeConnected;
 		if (APlayerController* PC = World->GetFirstPlayerController())
 		{
 			if (AActor* ViewTarget = PC->GetViewTarget())
@@ -446,6 +449,21 @@ void UTalonControlsComponent::HPressed()
 {
 	if (UWorld* World = GetWorld())
 	{
+		for (TActorIterator<ATalonKamikazeMissionManager> It(World); It; ++It)
+		{
+			It->ToggleHudVisibility();
+			return;
+		}
+		for (TActorIterator<ATalonHssFailsafeManager> It(World); It; ++It)
+		{
+			It->ToggleHudVisibility();
+			return;
+		}
+		for (TActorIterator<ATalonLockOnMissionManager> It(World); It; ++It)
+		{
+			It->ToggleHudVisibility();
+			return;
+		}
 		for (TActorIterator<ATalonTargetTrackingManager> It(World); It; ++It)
 		{
 			It->ToggleHudVisibility();
@@ -460,6 +478,21 @@ void UTalonControlsComponent::CPressed()
 {
 	if (UWorld* World = GetWorld())
 	{
+		for (TActorIterator<ATalonKamikazeMissionManager> It(World); It; ++It)
+		{
+			It->ToggleCameraView();
+			return;
+		}
+		for (TActorIterator<ATalonHssFailsafeManager> It(World); It; ++It)
+		{
+			It->ToggleCameraView();
+			return;
+		}
+		for (TActorIterator<ATalonLockOnMissionManager> It(World); It; ++It)
+		{
+			It->ToggleCameraView();
+			return;
+		}
 		for (TActorIterator<ATalonTargetTrackingManager> It(World); It; ++It)
 		{
 			It->ToggleCameraView();

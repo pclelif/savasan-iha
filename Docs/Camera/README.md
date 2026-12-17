@@ -52,9 +52,14 @@
 - `IMX477_SceneCapture` writes `RT_IMX477_Preview` (`640 × 480` RGBA8) by default (`SCS_FINAL_COLOR_LDR`, `CaptureEveryFrame = True`, `CaptureOnMovement = False`) using the exact same `123.80°` pre-warp FOV, `f/2.2` DOF settings, and `MI_IMX477_LensDistortion` post-process material as `IMX477 Active Player Camera`.
 - To inspect full `12.33 MP` output, disable `CaptureEveryFrame`, switch `Texture Target` to `RT_IMX477_FullResolution` (`4056 × 3040`), capture a frame, and switch back to `RT_IMX477_Preview` for interactive work.
 
-### Flight stream capture scheduling
+### Flight stream capture scheduling & RTP/UDP H.264 transport
 
-`L_FlightTest` uses the dedicated `/Game/Talon1400/RT_IMX477_Stream` target (`1280 × 960`) and `ATalonCameraStreamActor` on TCP port `5510`. At runtime the stream actor binds the `SceneCaptureComponent2D` that writes its target, disables per-frame and movement-triggered capture, and calls `CaptureScene()` at `TargetFps` only while a client is connected. It also resizes the dedicated stream target to `1280 × 960` if an older saved copy is still `960 × 720`. GPU readback and JPEG encoding are therefore driven by the same 25 Hz schedule instead of rendering at the game frame rate and discarding most captures. Keep these settings in `Sim/tools/create_flight_test_level.py` so a later level rebuild preserves them in the saved assets. The standalone `L_CameraTest` preview retains its per-frame capture setting.
+`L_FlightTest` uses the dedicated `/Game/Talon1400/RT_IMX477_Stream` target (`1280 × 960`) and `ATalonCameraStreamActor`. At runtime the stream actor binds the `SceneCaptureComponent2D` that writes its target, disables per-frame and movement-triggered capture, and calls `CaptureScene()` at `TargetFps` (`25 Hz`) whenever RTP/UDP streaming is active or a legacy TCP client is connected. It also resizes the dedicated stream target to `1280 × 960` if an older saved copy is still `960 × 720`.
+
+- **Primary stream (RTP/UDP H.264, RFC 6184):** `ATalonCameraStreamActor` pipes async GPU readback (`FRHIGPUTextureReadback`) raw `BGRA/RGBA` frames to `ffmpeg` with ultra-low-latency encoding (`h264_nvenc` on Windows NVIDIA GPUs, `h264_videotoolbox` on macOS, automatic `libx264` fallback), `yuv420p`, `B-frames = 0`, 1-second GOP with periodic SPS/PPS headers, `payload_type = 96`, `pkt_size = 1200`, default destination `192.168.56.101:5600` at `4 Mbps`. Compatible directly with **ROS 2 Jazzy (`Sim/ros2_unreal_bridge_node.py` + GStreamer)**, **QGroundControl** (`UDP h.264 Video Stream`, port `5600`), **GStreamer**, and **VLC** (`Sim/talon_h264_rtp.sdp` or live `Saved/talon_h264_rtp.sdp`). Optional `ExtraRtpTargets` duplicates the single encoded H.264 stream to multiple UDP endpoints via FFmpeg `tee` (e.g. simultaneous ROS 2 + QGC/VLC).
+- **Legacy TCP JPEG (`5510`):** Kept optional (`bEnableTcpStream = true`) for existing lock-on/kamikaze test suites. When no TCP client is connected, JPEG encoding is completely skipped (zero CPU overhead).
+
+Keep these settings in `Sim/tools/create_flight_test_level.py` so a later level rebuild preserves them in the saved assets. The standalone `L_CameraTest` preview retains its per-frame capture setting.
 
 ## Verification summary
 
