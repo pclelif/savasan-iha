@@ -103,21 +103,26 @@ def build_gstreamer_pipeline(
     width: int = 0,
     height: int = 0,
 ) -> str:
-    """Construct a low-latency GStreamer H.264 RTP/UDP receive pipeline."""
+    """Construct a low-latency, multi-threaded GStreamer H.264 RTP/UDP receive pipeline."""
     caps = (
         f"application/x-rtp,media=video,clock-rate=90000,"
         f"encoding-name=H264,payload={int(payload_type)}"
     )
     parts = [
-        f'udpsrc address={bind_address} port={int(port)} buffer-size=2097152 caps="{caps}"'
+        f'udpsrc address={bind_address} port={int(port)} buffer-size=4194304 caps="{caps}"'
     ]
     if jitter_ms > 0:
-        parts.append(f"rtpjitterbuffer latency={int(jitter_ms)} drop-on-latency=true")
+        # Keep drop-on-latency disabled before H.264 decoding: dropping a single P-frame
+        # packet stalls decoding until the next IDR keyframe (~1 s -> 1-3 FPS).
+        # Frame dropping happens strictly AFTER decode (leaky queue + appsink drop=true).
+        parts.append(f"rtpjitterbuffer latency={int(jitter_ms)}")
     parts.extend([
+        "queue max-size-buffers=0 max-size-bytes=0 max-size-time=200000000",
         "rtph264depay",
         "h264parse",
-        "avdec_h264 max-threads=2",
-        "videoconvert",
+        "avdec_h264 max-threads=0",
+        "queue max-size-buffers=1 leaky=downstream",
+        "videoconvert n-threads=0",
     ])
 
     raw_caps = "video/x-raw,format=BGR"
@@ -129,6 +134,7 @@ def build_gstreamer_pipeline(
     if sink == "appsink":
         parts.append("appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true")
     elif sink == "fdsink":
+        parts.append("queue max-size-buffers=1 leaky=downstream")
         parts.append("fdsink fd=1 sync=false")
     else:
         parts.append(sink)
@@ -202,8 +208,8 @@ class RtpH264Receiver:
         payload_type: int = 96,
         jitter_ms: int = 15,
         decoder: str = "auto",
-        expected_width: int = 1280,
-        expected_height: int = 960,
+        expected_width: int = 960,
+        expected_height: int = 720,
         logger=None,
     ):
         self.port = int(port)
@@ -323,7 +329,9 @@ class RtpH264Receiver:
                     buf.unmap(map_info)
 
                 expected_len = w * h * 3
-                if len(raw) >= expected_len:
+                if len(raw) == expected_len:
+                    yield (w, h, raw)
+                elif len(raw) > expected_len:
                     yield (w, h, raw[:expected_len])
         finally:
             pipeline.set_state(Gst.State.NULL)

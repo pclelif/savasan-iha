@@ -75,13 +75,17 @@ def test_sdp_and_gstreamer_pipeline():
 
     p_app = build_gstreamer_pipeline(port=5600, bind_address="0.0.0.0", payload_type=96, jitter_ms=15, sink="appsink")
     assert "udpsrc address=0.0.0.0 port=5600" in p_app
-    assert "rtpjitterbuffer latency=15 drop-on-latency=true" in p_app
-    assert "rtph264depay" in p_app and "avdec_h264" in p_app
+    assert "rtpjitterbuffer latency=15" in p_app
+    assert "drop-on-latency=true" not in p_app, "Pre-decode drop-on-latency corrupts H.264 P-frames"
+    assert "rtph264depay" in p_app and "avdec_h264 max-threads=0" in p_app
+    assert "queue max-size-buffers=1 leaky=downstream" in p_app
+    assert "videoconvert n-threads=0" in p_app
     assert "appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true" in p_app
 
-    p_fd = build_gstreamer_pipeline(port=5600, sink="fdsink", width=1280, height=960)
-    assert "videoscale" in p_fd and "width=1280,height=960" in p_fd and "fdsink fd=1" in p_fd
-    print("[PASS] SDP description & low-latency GStreamer pipeline generation")
+    p_fd = build_gstreamer_pipeline(port=5600, sink="fdsink", width=960, height=720)
+    assert "videoscale" in p_fd and "width=960,height=720" in p_fd and "fdsink fd=1" in p_fd
+    assert p_fd.count("leaky=downstream") >= 2
+    print("[PASS] SDP description & multi-threaded low-latency GStreamer pipeline generation")
 
 
 def test_loopback_rtp_udp_inspector():
@@ -132,8 +136,12 @@ def test_python_bridge_syntax_and_exports():
         bridge_src = f.read()
     assert 'declare_parameter("camera_transport", "rtp_h264")' in bridge_src
     assert 'declare_parameter("rtp_port", 5600)' in bridge_src
+    assert 'declare_parameter("rtp_width", 960)' in bridge_src
+    assert 'declare_parameter("rtp_height", 720)' in bridge_src
     assert '"/camera/image_raw"' in bridge_src
     assert '"/camera/image_raw/compressed"' in bridge_src
+    assert "_compressed_loop" in bridge_src, "JPEG compression should run in async latest-frame worker thread"
+    assert "[cam-stats]" in bridge_src, "Periodic camera performance stats log should be present"
     assert "list(jpeg_bytes)" not in bridge_src, "Old slow list(jpeg_bytes) conversion should be removed"
     print("[PASS] ROS 2 bridge & receiver syntax and topic contract checks")
 
