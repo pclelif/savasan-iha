@@ -208,8 +208,8 @@ class RtpH264Receiver:
         payload_type: int = 96,
         jitter_ms: int = 15,
         decoder: str = "auto",
-        expected_width: int = 960,
-        expected_height: int = 720,
+        expected_width: int = 640,
+        expected_height: int = 480,
         logger=None,
     ):
         self.port = int(port)

@@ -115,8 +115,8 @@ class TalonUnrealBridgeNode(Node):
         self.declare_parameter("rtp_payload_type", 96)
         self.declare_parameter("rtp_jitter_ms", 15)
         self.declare_parameter("rtp_decoder", "auto")  # "auto", "gi", "gst-cli", "ffmpeg"
-        self.declare_parameter("rtp_width", 960)
-        self.declare_parameter("rtp_height", 720)
+        self.declare_parameter("rtp_width", 640)
+        self.declare_parameter("rtp_height", 480)
         self.declare_parameter("publish_raw", True)
         # "auto" = only encode/publish /camera/image_raw/compressed when someone subscribes (e.g. rqt_image_view)
         self.declare_parameter("compressed_mode", "auto")  # "auto", "always", "never"

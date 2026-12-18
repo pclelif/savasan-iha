@@ -82,8 +82,8 @@ def test_sdp_and_gstreamer_pipeline():
     assert "videoconvert n-threads=0" in p_app
     assert "appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true" in p_app
 
-    p_fd = build_gstreamer_pipeline(port=5600, sink="fdsink", width=960, height=720)
-    assert "videoscale" in p_fd and "width=960,height=720" in p_fd and "fdsink fd=1" in p_fd
+    p_fd = build_gstreamer_pipeline(port=5600, sink="fdsink", width=640, height=480)
+    assert "videoscale" in p_fd and "width=640,height=480" in p_fd and "fdsink fd=1" in p_fd
     assert p_fd.count("leaky=downstream") >= 2
     print("[PASS] SDP description & multi-threaded low-latency GStreamer pipeline generation")
 
@@ -136,8 +136,8 @@ def test_python_bridge_syntax_and_exports():
         bridge_src = f.read()
     assert 'declare_parameter("camera_transport", "rtp_h264")' in bridge_src
     assert 'declare_parameter("rtp_port", 5600)' in bridge_src
-    assert 'declare_parameter("rtp_width", 960)' in bridge_src
-    assert 'declare_parameter("rtp_height", 720)' in bridge_src
+    assert 'declare_parameter("rtp_width", 640)' in bridge_src
+    assert 'declare_parameter("rtp_height", 480)' in bridge_src
     assert '"/camera/image_raw"' in bridge_src
     assert '"/camera/image_raw/compressed"' in bridge_src
     assert "_compressed_loop" in bridge_src, "JPEG compression should run in async latest-frame worker thread"

@@ -23,7 +23,7 @@ enum class ETalonRtpEncoder : uint8
  * as a low-latency RFC 6184 H.264 RTP/UDP video stream (QGC / VLC / GStreamer / ROS 2 compatible),
  * while optionally keeping the legacy TCP JPEG server on port 5510 for existing test suites.
  *
- * Primary RTP/UDP H.264 stream (default: 192.168.56.101:5600, 960x720 @ 25 FPS, 2.5 Mbps):
+ * Primary RTP/UDP H.264 stream (default: 192.168.56.101:5600, 640x480 @ 25 FPS, 1.5 Mbps):
  *   - Raw BGRA/RGBA GPU readback frames are piped to FFmpeg (h264_nvenc / h264_videotoolbox / libx264)
  *     with zero B-frames, 1-second GOP, periodic SPS/PPS headers, and 1200-byte RTP packets.
  *
@@ -48,9 +48,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream") bool bStreamEnabled = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream", meta=(ClampMin="1.0", ClampMax="60.0")) float TargetFps = 25.0f;
 	/** Target width applied to RT_IMX477_Stream (keep 4:3 for IMX477 optics: e.g. 640x480, 960x720, 1280x960). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream", meta=(ClampMin="320", ClampMax="4056")) int32 StreamWidth = 960;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream", meta=(ClampMin="320", ClampMax="4056")) int32 StreamWidth = 640;
 	/** Target height applied to RT_IMX477_Stream (keep 4:3 for IMX477 optics: e.g. 640x480, 960x720, 1280x960). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream", meta=(ClampMin="240", ClampMax="3040")) int32 StreamHeight = 720;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream", meta=(ClampMin="240", ClampMax="3040")) int32 StreamHeight = 480;
 	/** Disable expensive secondary-pass post-process/TAA flags on the stream SceneCapture2D while preserving lens distortion & daylight tonemapping. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream") bool bOptimizeSceneCaptureShowFlags = true;
 
@@ -58,7 +58,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") bool bEnableRtpStream = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") FString RtpTargetIp = TEXT("192.168.56.101");
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP", meta=(ClampMin="1024", ClampMax="65535")) int32 RtpTargetPort = 5600;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP", meta=(ClampMin="500", ClampMax="25000")) int32 RtpBitrateKbps = 2500;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP", meta=(ClampMin="500", ClampMax="25000")) int32 RtpBitrateKbps = 1500;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP", meta=(ClampMin="96", ClampMax="127")) int32 RtpPayloadType = 96;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP", meta=(ClampMin="512", ClampMax="1400")) int32 RtpPacketSizeBytes = 1200;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") ETalonRtpEncoder RtpEncoder = ETalonRtpEncoder::Auto;

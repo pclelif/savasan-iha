@@ -24,8 +24,8 @@
 namespace
 {
 	constexpr int32 kNumReadbackSlots = 2;
-	constexpr uint32 kDefaultImx477StreamWidth = 960;
-	constexpr uint32 kDefaultImx477StreamHeight = 720;
+	constexpr uint32 kDefaultImx477StreamWidth = 640;
+	constexpr uint32 kDefaultImx477StreamHeight = 480;
 	constexpr double kRtpRetryCooldownSec = 5.0;
 	constexpr double kRtpStatsLogIntervalSec = 5.0;
 	constexpr int32 kRtpPipeChunkBytes = 65536;
@@ -77,7 +77,7 @@ namespace
 		FString TargetIp;
 		int32 TargetPort = 5600;
 		int32 Fps = 25;
-		int32 BitrateKbps = 2500;
+		int32 BitrateKbps = 1500;
 		int32 PayloadType = 96;
 		int32 PacketSizeBytes = 1200;
 		ETalonRtpEncoder EncoderPref = ETalonRtpEncoder::Auto;

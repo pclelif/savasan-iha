@@ -43,7 +43,7 @@ Kamera görüntüsüne (`RTP/UDP 5600` H.264 + `CameraInfo`; eski testler için 
 | **Barometre** | Statik atmosfer basıncı (`Pa`) + ISA barometrik irtifa (`m`) | `/talon/baro/pressure` (`sensor_msgs/FluidPressure`) | $\sigma = 1.5\text{ Pa}$ ($\approx 0.13\text{ m}$), bias RW $0.05\text{ Pa}/\sqrt{\text{s}}$ |
 | **Manyetometre** | 3-eksen manyetik alan (`Tesla`, Ankara IGRF referansı $B_{NED} = (25.1, 2.6, 40.3)\,\mu\text{T}$) | `/talon/mag` (`sensor_msgs/MagneticField`) | $\sigma = 0.35\,\mu\text{T}$ |
 | **Pitot / Hava Hızı *(opsiyonel, varsayılan KAPALI)*** | Dinamik basınç (`qbar_pa`) + türetilmiş `IAS` (`m/s`) | `/talon/airspeed` (`std_msgs/Float32`, yalnızca `-p enable_pitot:=true` ile) | $\sigma_q = 1.2\text{ Pa}$ — uçakta harici pitot tüpü teyit edilmeden kapalı tutulur |
-| **Burun Kamera (IMX477)** | `960 × 720` *(ayarlanabilir 4:3)* canlı H.264 (`RTP/UDP 5600`, 25 Hz, `2.5 Mbps`) + `CameraInfo` *(opsiyonel eski `TCP 5510` JPEG)* | `/camera/image_raw` (`bgr8`), `/camera/image_raw/compressed` *(abone varken, asenkron)*, `/camera/camera_info` | Parametrik `%15.5 < %16` radyal distorsiyon (`MI_IMX477_LensDistortion`) |
+| **Burun Kamera (IMX477)** | `640 × 480` *(ayarlanabilir 4:3)* canlı H.264 (`RTP/UDP 5600`, 25 Hz, `1.5 Mbps`) + `CameraInfo` *(opsiyonel eski `TCP 5510` JPEG)* | `/camera/image_raw` (`bgr8`), `/camera/image_raw/compressed` *(abone varken, asenkron)*, `/camera/camera_info` | Parametrik `%15.5 < %16` radyal distorsiyon (`MI_IMX477_LensDistortion`) |
 
 ---
 
