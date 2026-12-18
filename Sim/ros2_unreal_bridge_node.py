@@ -68,9 +68,7 @@ DEG_TO_RAD = math.pi / 180.0
 
 
 def _bytes_to_uint8_array(data: bytes) -> array:
-    arr = array("B")
-    arr.frombytes(data)
-    return arr
+    return array("B", data)
 
 
 def recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -117,8 +115,8 @@ class TalonUnrealBridgeNode(Node):
         self.declare_parameter("rtp_payload_type", 96)
         self.declare_parameter("rtp_jitter_ms", 15)
         self.declare_parameter("rtp_decoder", "auto")  # "auto", "gi", "gst-cli", "ffmpeg"
-        self.declare_parameter("rtp_width", 1280)
-        self.declare_parameter("rtp_height", 960)
+        self.declare_parameter("rtp_width", 960)
+        self.declare_parameter("rtp_height", 720)
         self.declare_parameter("publish_raw", True)
         # "auto" = only encode/publish /camera/image_raw/compressed when someone subscribes (e.g. rqt_image_view)
         self.declare_parameter("compressed_mode", "auto")  # "auto", "always", "never"
@@ -190,10 +188,19 @@ class TalonUnrealBridgeNode(Node):
 
         self.stop_evt = threading.Event()
         self._warned_no_jpeg_encoder = False
+        self._comp_cond = threading.Condition()
+        self._comp_pending = None  # (w, h, bgr_bytes, stamp)
+        self._comp_stats_lock = threading.Lock()
+        self._comp_frames_win = 0
+        self._comp_ms_sum = 0.0
+        self._camera_info_cache = {}  # (w, h) -> CameraInfo template
+
         cam_target = self._camera_loop_tcp if self.camera_transport in ("tcp", "tcp_jpeg") else self._camera_loop_rtp
         self.cam_thread = threading.Thread(target=cam_target, daemon=True)
+        self.comp_thread = threading.Thread(target=self._compressed_loop, daemon=True)
         self.tel_thread = threading.Thread(target=self._telemetry_loop, daemon=True)
         self.cam_thread.start()
+        self.comp_thread.start()
         self.tel_thread.start()
 
         if self.camera_transport in ("tcp", "tcp_jpeg"):
@@ -217,6 +224,52 @@ class TalonUnrealBridgeNode(Node):
             return False
         return self.pub_img.get_subscription_count() > 0
 
+    def _get_camera_info_msg(self, w: int, h: int, stamp) -> CameraInfo:
+        info = self._camera_info_cache.get((w, h))
+        if info is None:
+            info = make_imx477_camera_info(w, h, stamp, self.camera_frame_id)
+            self._camera_info_cache[(w, h)] = info
+        else:
+            info.header.stamp = stamp
+        return info
+
+    def _enqueue_compressed_frame(self, w: int, h: int, bgr_bytes: bytes, stamp) -> None:
+        with self._comp_cond:
+            self._comp_pending = (w, h, bgr_bytes, stamp)
+            self._comp_cond.notify()
+
+    def _compressed_loop(self):
+        comp_msg = CompressedImage()
+        comp_msg.header.frame_id = self.camera_frame_id
+        comp_msg.format = "jpeg"
+        while not self.stop_evt.is_set() and rclpy.ok():
+            with self._comp_cond:
+                while self._comp_pending is None and not self.stop_evt.is_set():
+                    self._comp_cond.wait(timeout=0.25)
+                if self.stop_evt.is_set() or not rclpy.ok():
+                    break
+                item = self._comp_pending
+                self._comp_pending = None
+
+            if item is None:
+                continue
+            w, h, bgr_bytes, stamp = item
+            t0 = time.perf_counter()
+            jpeg_bytes = encode_bgr_to_jpeg(bgr_bytes, w, h, self.compressed_jpeg_quality)
+            if jpeg_bytes:
+                comp_msg.header.stamp = stamp
+                comp_msg.data = _bytes_to_uint8_array(jpeg_bytes)
+                self.pub_img.publish(comp_msg)
+                dt_ms = (time.perf_counter() - t0) * 1000.0
+                with self._comp_stats_lock:
+                    self._comp_frames_win += 1
+                    self._comp_ms_sum += dt_ms
+            elif not self._warned_no_jpeg_encoder:
+                self.get_logger().warn(
+                    "Cannot publish /camera/image_raw/compressed: neither OpenCV (cv2) nor Pillow is installed."
+                )
+                self._warned_no_jpeg_encoder = True
+
     def _camera_loop_rtp(self):
         receiver = RtpH264Receiver(
             port=self.rtp_port,
@@ -228,41 +281,61 @@ class TalonUnrealBridgeNode(Node):
             expected_height=self.rtp_height,
             logger=self.get_logger(),
         )
+        raw_msg = Image()
+        raw_msg.header.frame_id = self.camera_frame_id
+        raw_msg.encoding = "bgr8"
+        raw_msg.is_bigendian = 0
+
+        stats_t0 = time.perf_counter()
+        rx_frames_win = 0
+        raw_pub_ms_sum = 0.0
+        last_w = 0
+        last_h = 0
+
         while not self.stop_evt.is_set() and rclpy.ok():
             try:
                 for w, h, bgr_bytes in receiver.iter_frames(self.stop_evt):
                     if self.stop_evt.is_set() or not rclpy.ok():
                         break
                     stamp = self.get_clock().now().to_msg()
+                    last_w, last_h = w, h
 
                     if self.publish_raw:
-                        raw_msg = Image()
+                        t_pub0 = time.perf_counter()
                         raw_msg.header.stamp = stamp
-                        raw_msg.header.frame_id = self.camera_frame_id
                         raw_msg.height = h
                         raw_msg.width = w
-                        raw_msg.encoding = "bgr8"
-                        raw_msg.is_bigendian = 0
                         raw_msg.step = w * 3
                         raw_msg.data = _bytes_to_uint8_array(bgr_bytes)
                         self.pub_img_raw.publish(raw_msg)
+                        raw_pub_ms_sum += (time.perf_counter() - t_pub0) * 1000.0
 
                     if self._should_publish_compressed():
-                        jpeg_bytes = encode_bgr_to_jpeg(bgr_bytes, w, h, self.compressed_jpeg_quality)
-                        if jpeg_bytes:
-                            comp_msg = CompressedImage()
-                            comp_msg.header.stamp = stamp
-                            comp_msg.header.frame_id = self.camera_frame_id
-                            comp_msg.format = "jpeg"
-                            comp_msg.data = _bytes_to_uint8_array(jpeg_bytes)
-                            self.pub_img.publish(comp_msg)
-                        elif not self._warned_no_jpeg_encoder:
-                            self.get_logger().warn(
-                                "Cannot publish /camera/image_raw/compressed: neither OpenCV (cv2) nor Pillow is installed."
-                            )
-                            self._warned_no_jpeg_encoder = True
+                        self._enqueue_compressed_frame(w, h, bgr_bytes, stamp)
 
-                    self.pub_info.publish(make_imx477_camera_info(w, h, stamp, self.camera_frame_id))
+                    self.pub_info.publish(self._get_camera_info_msg(w, h, stamp))
+                    rx_frames_win += 1
+
+                    now = time.perf_counter()
+                    elapsed = now - stats_t0
+                    if elapsed >= 5.0:
+                        rx_fps = rx_frames_win / elapsed
+                        avg_raw_ms = raw_pub_ms_sum / max(1, rx_frames_win)
+                        with self._comp_stats_lock:
+                            comp_frames = self._comp_frames_win
+                            comp_ms_sum = self._comp_ms_sum
+                            self._comp_frames_win = 0
+                            self._comp_ms_sum = 0.0
+                        comp_fps = comp_frames / elapsed
+                        avg_comp_ms = comp_ms_sum / max(1, comp_frames) if comp_frames > 0 else 0.0
+                        self.get_logger().info(
+                            f"[cam-stats] backend={receiver.active_backend} | {last_w}x{last_h} | "
+                            f"rx={rx_fps:.1f} fps | raw_pub={avg_raw_ms:.1f} ms (subs={self.pub_img_raw.get_subscription_count()}) | "
+                            f"comp={comp_fps:.1f} fps/{avg_comp_ms:.1f} ms (subs={self.pub_img.get_subscription_count()})"
+                        )
+                        stats_t0 = now
+                        rx_frames_win = 0
+                        raw_pub_ms_sum = 0.0
             except Exception as exc:
                 if not self.stop_evt.is_set() and rclpy.ok():
                     self.get_logger().warn(f"rtp h.264 camera receiver restarting ({exc})")
@@ -418,6 +491,8 @@ class TalonUnrealBridgeNode(Node):
 
     def destroy_node(self):
         self.stop_evt.set()
+        with self._comp_cond:
+            self._comp_cond.notify_all()
         super().destroy_node()
 
 

@@ -24,10 +24,52 @@
 namespace
 {
 	constexpr int32 kNumReadbackSlots = 2;
-	constexpr uint32 kImx477StreamWidth = 1280;
-	constexpr uint32 kImx477StreamHeight = 960;
+	constexpr uint32 kDefaultImx477StreamWidth = 960;
+	constexpr uint32 kDefaultImx477StreamHeight = 720;
 	constexpr double kRtpRetryCooldownSec = 5.0;
+	constexpr double kRtpStatsLogIntervalSec = 5.0;
 	constexpr int32 kRtpPipeChunkBytes = 65536;
+
+	uint32 SanitizeEvenDimension(int32 Value, int32 MinVal, int32 MaxVal, uint32 Fallback)
+	{
+		if (Value <= 0)
+		{
+			return Fallback;
+		}
+		int32 Clamped = FMath::Clamp(Value, MinVal, MaxVal);
+		Clamped &= ~1; // H.264 yuv420p requires even width/height
+		return static_cast<uint32>(FMath::Max(MinVal, Clamped));
+	}
+
+	void ApplyStreamSceneCaptureOptimizations(USceneCaptureComponent2D* Cap)
+	{
+		if (!Cap)
+		{
+			return;
+		}
+		// Keep PostProcessing / Tonemapper / EyeAdaptation enabled for IMX477 lens distortion & daylight balance,
+		// while disabling expensive secondary-pass features that inflate GPU time on SceneCapture2D.
+		Cap->bAlwaysPersistRenderingState = false;
+		Cap->ShowFlags.SetTemporalAA(false);
+		Cap->ShowFlags.SetMotionBlur(false);
+		Cap->ShowFlags.SetBloom(false);
+		Cap->ShowFlags.SetLensFlares(false);
+
+		static const TCHAR* OptionalDisableFlags[] = {
+			TEXT("AmbientOcclusion"),
+			TEXT("ScreenSpaceReflections"),
+			TEXT("DepthOfField"),
+			TEXT("VolumetricFog"),
+		};
+		for (const TCHAR* FlagName : OptionalDisableFlags)
+		{
+			const int32 FlagIdx = FEngineShowFlags::FindIndexByName(FlagName);
+			if (FlagIdx != INDEX_NONE)
+			{
+				Cap->ShowFlags.SetSingleFlag(static_cast<uint32>(FlagIdx), false);
+			}
+		}
+	}
 
 	struct FRtpStreamConfig
 	{
@@ -35,7 +77,7 @@ namespace
 		FString TargetIp;
 		int32 TargetPort = 5600;
 		int32 Fps = 25;
-		int32 BitrateKbps = 4000;
+		int32 BitrateKbps = 2500;
 		int32 PayloadType = 96;
 		int32 PacketSizeBytes = 1200;
 		ETalonRtpEncoder EncoderPref = ETalonRtpEncoder::Auto;
@@ -426,6 +468,8 @@ struct ATalonCameraStreamActor::FStreamSharedState
 	TArray<ETalonRtpEncoder> EncoderCandidates;
 	int32 CandidateIndex = 0;
 	int32 SessionFramesWritten = 0;
+	int32 StatsWindowFrames = 0;
+	double StatsWindowStartSec = 0.0;
 	double LastRtpRetrySec = -100.0;
 	bool bLoggedMissingFfmpeg = false;
 	FString ActiveEncoderName;
@@ -499,6 +543,8 @@ struct ATalonCameraStreamActor::FStreamSharedState
 		bRtpRunning.Store(false);
 		ActiveEncoderName.Reset();
 		SessionFramesWritten = 0;
+		StatsWindowFrames = 0;
+		StatsWindowStartSec = 0.0;
 	}
 
 	void CloseRtpSession()
@@ -614,6 +660,8 @@ struct ATalonCameraStreamActor::FStreamSharedState
 		ActiveEncoderName = GetEncoderCodecName(ChosenEncoder);
 		RtpStderrBuffer.Reset();
 		SessionFramesWritten = 0;
+		StatsWindowFrames = 0;
+		StatsWindowStartSec = FPlatformTime::Seconds();
 		bRtpRunning.Store(true);
 
 		UE_LOG(LogTemp, Log,
@@ -726,7 +774,19 @@ struct ATalonCameraStreamActor::FStreamSharedState
 		}
 
 		++SessionFramesWritten;
-		RtpFrameSeq.IncrementExchange();
+		++StatsWindowFrames;
+		const uint32 TotalSent = RtpFrameSeq.IncrementExchange() + 1;
+		const double NowStatsSec = FPlatformTime::Seconds();
+		if (StatsWindowStartSec > 0.0 && (NowStatsSec - StatsWindowStartSec) >= kRtpStatsLogIntervalSec)
+		{
+			const double Elapsed = NowStatsSec - StatsWindowStartSec;
+			const double ActualFps = static_cast<double>(StatsWindowFrames) / FMath::Max(0.001, Elapsed);
+			UE_LOG(LogTemp, Log,
+				TEXT("TalonCameraStream [RTP stats]: %.1f fps | %dx%d | %d kbps | encoder=%s | total_frames=%u"),
+				ActualFps, W, H, Cfg.BitrateKbps, *ActiveEncoderName, TotalSent);
+			StatsWindowFrames = 0;
+			StatsWindowStartSec = NowStatsSec;
+		}
 		return true;
 	}
 
@@ -863,21 +923,39 @@ void ATalonCameraStreamActor::ResolveDependencies()
 	{
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			if (USceneCaptureComponent2D* Cap = It->FindComponentByClass<USceneCaptureComponent2D>())
+			TArray<USceneCaptureComponent2D*> Caps;
+			It->GetComponents<USceneCaptureComponent2D>(Caps);
+			for (USceneCaptureComponent2D* Cap : Caps)
 			{
+				if (!Cap)
+				{
+					continue;
+				}
 				if (Cap->TextureTarget && (!RenderTarget || Cap->TextureTarget == RenderTarget))
 				{
-					SceneCapture = Cap;
-					if (!RenderTarget)
+					if (!SceneCapture)
 					{
-						RenderTarget = Cap->TextureTarget;
-						UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: auto-bound RenderTarget '%s' (%dx%d) from actor '%s'"),
-							*RenderTarget->GetName(), RenderTarget->SizeX, RenderTarget->SizeY, *It->GetName());
+						SceneCapture = Cap;
+						if (!RenderTarget)
+						{
+							RenderTarget = Cap->TextureTarget;
+							UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: auto-bound RenderTarget '%s' (%dx%d) from actor '%s'"),
+								*RenderTarget->GetName(), RenderTarget->SizeX, RenderTarget->SizeY, *It->GetName());
+						}
 					}
-					// Captures are driven at the stream rate below, avoiding redundant full scene renders.
+					// Captures are driven at TargetFps below, avoiding redundant full scene renders.
 					Cap->bCaptureEveryFrame = false;
 					Cap->bCaptureOnMovement = false;
-					break;
+					if (bOptimizeSceneCaptureShowFlags)
+					{
+						ApplyStreamSceneCaptureOptimizations(Cap);
+					}
+				}
+				else if (Cap->bCaptureEveryFrame)
+				{
+					UE_LOG(LogTemp, Warning,
+						TEXT("TalonCameraStream: detected another active SceneCaptureComponent2D '%s' on actor '%s' with bCaptureEveryFrame=true (may add extra GPU pass)"),
+						*Cap->GetName(), *It->GetName());
 				}
 			}
 		}
@@ -897,14 +975,24 @@ void ATalonCameraStreamActor::ResolveDependencies()
 		}
 	}
 
-	// Keep the dedicated flight stream target at the higher sampling resolution even
-	// when an older saved level still references its original 960x720 asset size.
-	if (RenderTarget && RenderTarget->GetName() == TEXT("RT_IMX477_Stream") &&
-		(RenderTarget->SizeX != static_cast<int32>(kImx477StreamWidth) || RenderTarget->SizeY != static_cast<int32>(kImx477StreamHeight)))
+	// Apply configurable stream resolution to RT_IMX477_Stream (leaves RT_IMX477_Kamikaze & FullResolution untouched).
+	if (RenderTarget && RenderTarget->GetName() == TEXT("RT_IMX477_Stream"))
 	{
-		UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: resizing RT_IMX477_Stream from %dx%d to %ux%u"),
-			RenderTarget->SizeX, RenderTarget->SizeY, kImx477StreamWidth, kImx477StreamHeight);
-		RenderTarget->ResizeTarget(kImx477StreamWidth, kImx477StreamHeight);
+		const uint32 DesiredW = SanitizeEvenDimension(StreamWidth, 320, 4056, kDefaultImx477StreamWidth);
+		const uint32 DesiredH = SanitizeEvenDimension(StreamHeight, 240, 3040, kDefaultImx477StreamHeight);
+		if (RenderTarget->SizeX != static_cast<int32>(DesiredW) || RenderTarget->SizeY != static_cast<int32>(DesiredH))
+		{
+			UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: resizing RT_IMX477_Stream from %dx%d to %ux%u"),
+				RenderTarget->SizeX, RenderTarget->SizeY, DesiredW, DesiredH);
+			RenderTarget->ResizeTarget(DesiredW, DesiredH);
+		}
+	}
+
+	if (SceneCapture && bOptimizeSceneCaptureShowFlags)
+	{
+		UE_LOG(LogTemp, Log,
+			TEXT("TalonCameraStream: optimized SceneCapture '%s' (bCaptureEveryFrame=false, bAlwaysPersistRenderingState=false, TAA/MotionBlur/Bloom/LensFlares/AO/SSR/DOF/VolumetricFog disabled)"),
+			*SceneCapture->GetName());
 	}
 
 	if (!SceneCapture && World)
@@ -1050,6 +1138,19 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 	{
 		ResolveDependencies();
 		if (!RenderTarget) return;
+	}
+
+	// Support live StreamWidth/StreamHeight changes in Details during PIE on RT_IMX477_Stream
+	if (RenderTarget->GetName() == TEXT("RT_IMX477_Stream"))
+	{
+		const uint32 DesiredW = SanitizeEvenDimension(StreamWidth, 320, 4056, kDefaultImx477StreamWidth);
+		const uint32 DesiredH = SanitizeEvenDimension(StreamHeight, 240, 3040, kDefaultImx477StreamHeight);
+		if (RenderTarget->SizeX != static_cast<int32>(DesiredW) || RenderTarget->SizeY != static_cast<int32>(DesiredH))
+		{
+			UE_LOG(LogTemp, Log, TEXT("TalonCameraStream: live resizing RT_IMX477_Stream from %dx%d to %ux%u"),
+				RenderTarget->SizeX, RenderTarget->SizeY, DesiredW, DesiredH);
+			RenderTarget->ResizeTarget(DesiredW, DesiredH);
+		}
 	}
 
 	FTextureRenderTargetResource* RTResource = RenderTarget->GameThread_GetRenderTargetResource();

@@ -300,8 +300,8 @@ try:
     bridge.set_editor_property("chase_camera_actor", chase_cam)
     log("Spawned & wired ATalonFlightBridgeActor (UDP 0.0.0.0:5505 in -> 192.168.56.101:5506 out)")
 
-    # Create/update a 1280x960 (4:3) stream target. Captures run at 25 Hz, so the
-    # higher sampling resolution does not incur the old one-capture-per-game-frame cost.
+    # Create/update a 960x720 (4:3) stream target. Captures run at 25 Hz and
+    # ATalonCameraStreamActor exposes StreamWidth/StreamHeight for live testing (e.g. 640x480, 960x720, 1280x960).
     rt_stream_path = "/Game/Talon1400/RT_IMX477_Stream"
     if unreal.EditorAssetLibrary.does_asset_exist(rt_stream_path):
         rt_stream = unreal.EditorAssetLibrary.load_asset(rt_stream_path)
@@ -313,23 +313,26 @@ try:
     rt_stream.set_editor_property("render_target_format", unreal.TextureRenderTargetFormat.RTF_RGBA8)
     rt_stream.set_editor_property("srgb", False)
     rt_stream.set_editor_property("target_gamma", 2.2)
-    rt_stream.set_editor_property("size_x", 1280)
-    rt_stream.set_editor_property("size_y", 960)
+    rt_stream.set_editor_property("size_x", 960)
+    rt_stream.set_editor_property("size_y", 720)
     rt_stream.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
     rt_stream.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
     rt_stream.set_editor_property("clear_color", unreal.LinearColor(0.025, 0.025, 0.025, 1.0))
     unreal.EditorAssetLibrary.save_loaded_asset(rt_stream, False)
-    log("Configured RT_IMX477_Stream (1280x960, RTF_RGBA8, TargetGamma=2.2)")
+    log("Configured RT_IMX477_Stream (960x720, RTF_RGBA8, TargetGamma=2.2)")
 
-    # Spawn ATalonCameraStreamActor (Primary: H.264 RTP/UDP 5600 @ 25 FPS 4 Mbps; Legacy TCP 5510 passive)
+    # Spawn ATalonCameraStreamActor (Primary: H.264 RTP/UDP 5600 @ 25 FPS 2.5 Mbps; Legacy TCP 5510 passive)
     cam_stream_cls = unreal.TalonCameraStreamActor
     cam_stream = actor_sub.spawn_actor_from_class(cam_stream_cls, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0, 0, 0))
     cam_stream.set_actor_label("IMX477 Camera Stream (RTP H264 5600 / Legacy TCP 5510)")
     cam_stream.set_editor_property("stream_enabled", True)
+    cam_stream.set_editor_property("stream_width", 960)
+    cam_stream.set_editor_property("stream_height", 720)
+    cam_stream.set_editor_property("optimize_scene_capture_show_flags", True)
     cam_stream.set_editor_property("enable_rtp_stream", True)
     cam_stream.set_editor_property("rtp_target_ip", "192.168.56.101")
     cam_stream.set_editor_property("rtp_target_port", 5600)
-    cam_stream.set_editor_property("rtp_bitrate_kbps", 4000)
+    cam_stream.set_editor_property("rtp_bitrate_kbps", 2500)
     cam_stream.set_editor_property("enable_tcp_stream", True)
     cam_stream.set_editor_property("listen_port", 5510)
     cam_stream.set_editor_property("bind_localhost_only", False)
@@ -337,7 +340,7 @@ try:
     cam_stream.set_editor_property("jpeg_quality", 60)
     cam_stream.set_editor_property("flight_bridge", bridge)
     cam_stream.set_editor_property("render_target", rt_stream)
-    log("Spawned & wired ATalonCameraStreamActor (RTP/UDP H.264 -> 192.168.56.101:5600 @ 25 FPS 4 Mbps, Legacy TCP 5510 passive, RT_IMX477_Stream 1280x960)")
+    log("Spawned & wired ATalonCameraStreamActor (RTP/UDP H.264 -> 192.168.56.101:5600 @ 25 FPS 2.5 Mbps, Legacy TCP 5510 passive, RT_IMX477_Stream 960x720)")
 
     # Deterministic API test of ApplyFlightPacketJson -> verify NED->UE transform -> reset to standby
     test_pkt = json.dumps({
@@ -368,14 +371,20 @@ try:
         cap.set_editor_property("capture_source", unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
         cap.set_editor_property("capture_every_frame", False)
         cap.set_editor_property("capture_on_movement", False)
-        cap.set_editor_property("always_persist_rendering_state", True)
+        cap.set_editor_property("always_persist_rendering_state", False)
         sf_list = [
-            unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=True),
-            unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=True),
+            unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False),
             unreal.EngineShowFlagsSetting(show_flag_name="Tonemapper", enabled=True),
             unreal.EngineShowFlagsSetting(show_flag_name="EyeAdaptation", enabled=True),
             unreal.EngineShowFlagsSetting(show_flag_name="PostProcessing", enabled=True),
             unreal.EngineShowFlagsSetting(show_flag_name="MotionBlur", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="Bloom", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="LensFlares", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="ScreenSpaceReflections", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="DepthOfField", enabled=False),
+            unreal.EngineShowFlagsSetting(show_flag_name="VolumetricFog", enabled=False),
         ]
         cap.set_editor_property("show_flag_settings", sf_list)
         cap.hide_actor_components(nose_player_cam)
@@ -384,7 +393,7 @@ try:
             comp.set_editor_property("hidden_in_game", True)
             cap.hide_component(comp)
             log(f"Hid {comp.get_name()} from IMX477_SceneCapture")
-        log("Configured IMX477_SceneCapture -> RT_IMX477_Stream (capture driven by stream at 25 FPS, TAA/TSR enabled, always_persist_rendering_state=True)")
+        log("Configured IMX477_SceneCapture -> RT_IMX477_Stream (960x720 @ 25 FPS, lightweight ShowFlags, always_persist_rendering_state=False)")
 
     # Save directly as /Game/Talon1400/L_FlightTest (L_CameraTest remains untouched on disk)
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
