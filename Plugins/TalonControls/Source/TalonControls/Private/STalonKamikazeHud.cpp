@@ -198,17 +198,17 @@ int32 STalonKamikazeReticleOverlay::OnPaint(
 			: (Snap.bDetDecoded ? TalonKmkColors::Green : TalonKmkColors::Cyan);
 		DrawOutline(L, T, FMath::Max(6.0f, R - L), FMath::Max(6.0f, B - T), 2.5f, BoxCol, LayerId + 3);
 
-		const FString Tag = Snap.bDetDecoded
+		const FString LabelTag = Snap.bDetDecoded
 			? FString::Printf(TEXT("QR: %s"), *Snap.DetQrText)
 			: TEXT("QR TRACK");
 		const FSlateFontInfo TagFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
-		const FVector2D TagSz = FontMeasure->Measure(Tag, TagFont);
+		const FVector2D TagSz = FontMeasure->Measure(LabelTag, TagFont);
 		const float Ty = FMath::Max(4.0f, T - static_cast<float>(TagSz.Y) - 6.0f);
 		DrawRect(L, Ty, static_cast<float>(TagSz.X) + 8.0f, static_cast<float>(TagSz.Y) + 4.0f, FLinearColor(0.03f, 0.04f, 0.06f, 0.72f), LayerId + 3);
 		FSlateDrawElement::MakeText(
 			OutDrawElements, LayerId + 4,
 			AllottedGeometry.ToPaintGeometry(FVector2f(TagSz), FSlateLayoutTransform(FVector2f(L + 4.0f, Ty + 2.0f))),
-			Tag, TagFont, ESlateDrawEffect::None, BoxCol);
+			LabelTag, TagFont, ESlateDrawEffect::None, BoxCol);
 	}
 
 	// 5. Optional Ground-Truth QR corner brackets (G key) for honest vision vs GT verification

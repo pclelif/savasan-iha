@@ -256,18 +256,18 @@ int32 STalonLockOnReticleOverlay::OnPaint(
 				: TEXT("PREVIEW");
 
 			const FSlateFontInfo TagFont = FCoreStyle::GetDefaultFontStyle("Bold", 8);
-			const FString Tag = bIsLocking
+			const FString LabelTag = bIsLocking
 				? FString::Printf(TEXT("%s (%s)  \u00B7  %.1f/%.1fs  \u00B7  %.1f m"), *TargetLbl, *SrcShort, Det.LockSec, Det.RequiredLockSec, ActiveGT.Distance3DM)
 				: FString::Printf(TEXT("%s  \u00B7  %.1f m"), *TargetLbl, ActiveGT.Distance3DM);
 
-			const FVector2D TagSz = FontMeasure->Measure(Tag, TagFont);
+			const FVector2D TagSz = FontMeasure->Measure(LabelTag, TagFont);
 			const float Tx = FMath::Clamp(L, 4.0f, VW - static_cast<float>(TagSz.X) - 10.0f);
 			const float Ty = FMath::Max(4.0f, T - static_cast<float>(TagSz.Y) - 6.0f);
 			DrawRect(Tx - 4.0f, Ty - 2.0f, static_cast<float>(TagSz.X) + 8.0f, static_cast<float>(TagSz.Y) + 4.0f, FLinearColor(0.03f, 0.04f, 0.07f, 0.72f), LayerId + 3);
 			FSlateDrawElement::MakeText(
 				OutDrawElements, LayerId + 4,
 				AllottedGeometry.ToPaintGeometry(FVector2f(TagSz.X + 4.0f, TagSz.Y + 2.0f), FSlateLayoutTransform(FVector2f(Tx, Ty))),
-				Tag, TagFont, ESlateDrawEffect::None, AhCol);
+				LabelTag, TagFont, ESlateDrawEffect::None, AhCol);
 
 			// Sleek 3px lock progress bar right beneath AH box
 			if (Det.LockSec > 0.01f)

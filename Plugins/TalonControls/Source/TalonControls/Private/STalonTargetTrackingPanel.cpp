@@ -210,12 +210,12 @@ int32 STalonTargetReticleOverlay::OnPaint(
 
 	// Compact label: Target name & distance (+ lock progress when locking)
 	const FSlateFontInfo TagFont = FCoreStyle::GetDefaultFontStyle("Bold", 8);
-	const FString Tag = Sample.bLockAchieved
+	const FString LabelTag = Sample.bLockAchieved
 		? FString::Printf(TEXT("RIVAL (GT ORACLE LOCKED %.1fs)  \u00B7  %.1f m"), Sample.ContinuousLockSec, Sample.Distance3DM)
 		: (Sample.bLockConditionMet
 			? FString::Printf(TEXT("RIVAL (GT ORACLE %.1f/%.1fs)  \u00B7  %.1f m"), Sample.ContinuousLockSec, Sample.RequiredLockSec, Sample.Distance3DM)
 			: FString::Printf(TEXT("RIVAL  \u00B7  %.1f m"), Sample.Distance3DM));
-	const FVector2D TagSz = FontMeasure->Measure(Tag, TagFont);
+	const FVector2D TagSz = FontMeasure->Measure(LabelTag, TagFont);
 	const float TagX = FMath::Clamp(BoxL, 4.0f, VW - static_cast<float>(TagSz.X) - 10.0f);
 	const float TagY = FMath::Max(4.0f, BoxT - static_cast<float>(TagSz.Y) - 6.0f);
 
@@ -223,7 +223,7 @@ int32 STalonTargetReticleOverlay::OnPaint(
 	FSlateDrawElement::MakeText(
 		OutDrawElements, LayerId + 3,
 		AllottedGeometry.ToPaintGeometry(FVector2f(TagSz.X + 4.0, TagSz.Y + 2.0), FSlateLayoutTransform(FVector2f(TagX, TagY))),
-		Tag, TagFont, ESlateDrawEffect::None, BoxCol);
+		LabelTag, TagFont, ESlateDrawEffect::None, BoxCol);
 
 	// Compact lock progress bar beneath AH box only when actively locking
 	if (Sample.bLockConditionMet && Sample.ContinuousLockSec > 0.0f)
