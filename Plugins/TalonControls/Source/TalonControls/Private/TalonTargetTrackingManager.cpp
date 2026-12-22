@@ -120,6 +120,8 @@ void ATalonTargetTrackingManager::BeginPlay()
 	AutoReengageCount = 0;
 	OutOfFrameAirborneSec = 0.0;
 	ActiveCameraMode = ETalonTrackingCameraMode::NoseIMX477;
+	bShowHud = true;
+	bShowToolsDrawer = false;
 	bAirToAirCamInitialized = false;
 	TrailSampleAccumSec = 0.0;
 	TargetUdpAccumSec = 0.0;
@@ -133,10 +135,8 @@ void ATalonTargetTrackingManager::BeginPlay()
 	EnsureInputBound();
 	CreateUiOverlay();
 
-	if (bAutoStartScenarioOnBeginPlay)
-	{
-		StartScenario();
-	}
+	// Always start rival flight immediately on Play so the scene comes alive right away (SPACE pauses/resumes)
+	StartScenario();
 
 	LatestSample = ComputeGroundTruthSampleNow();
 	UpdateReticleAndPanel();
@@ -413,6 +413,7 @@ void ATalonTargetTrackingManager::EnsureInputBound()
 	EnableInput(PC);
 	if (InputComponent)
 	{
+		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATalonTargetTrackingManager::ToggleToolsDrawer);
 		InputComponent->BindKey(EKeys::T, IE_Pressed, this, &ATalonTargetTrackingManager::ToggleViewportReticle);
 		InputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &ATalonTargetTrackingManager::ToggleScenarioRunning);
 		bInputBound = true;
@@ -1142,6 +1143,12 @@ void ATalonTargetTrackingManager::ToggleHudVisibility()
 	UpdateReticleAndPanel();
 }
 
+void ATalonTargetTrackingManager::ToggleToolsDrawer()
+{
+	bShowToolsDrawer = !bShowToolsDrawer;
+	UpdateReticleAndPanel();
+}
+
 void ATalonTargetTrackingManager::ToggleViewportReticle()
 {
 	bShowViewportReticle = !bShowViewportReticle;
@@ -1808,7 +1815,21 @@ FString ATalonTargetTrackingManager::CaptureFullResRawSnapshot()
 	const FString JsonPath = FPaths::Combine(OutDir, BaseName + TEXT(".json"));
 
 	UTextureRenderTarget2D* PrevRT = Cap->TextureTarget;
+	Cap->bAlwaysPersistRenderingState = true;
+	Cap->PostProcessBlendWeight = 1.0f;
+	Cap->PostProcessSettings.bOverride_VignetteIntensity = true;
+	Cap->PostProcessSettings.VignetteIntensity = 0.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureMethod = true;
+	Cap->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Basic;
+	Cap->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+	Cap->PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+	Cap->PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureBias = true;
+	Cap->PostProcessSettings.AutoExposureBias = 1.85f;
 	Cap->TextureTarget = FullResRenderTarget;
+	Cap->CaptureScene();
+	FlushRenderingCommands();
 	Cap->CaptureScene();
 	FlushRenderingCommands();
 

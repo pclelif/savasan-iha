@@ -1,0 +1,93 @@
+{
+  "session": "kamikaze_kamikaze_standard_dive_vision_seed42_20261216_025230",
+  "timestamp_utc": "2026-12-15T23:52:32.339833+00:00",
+  "scenario": "kamikaze_standard_dive",
+  "headless": true,
+  "detector_mode": "vision",
+  "wind_east_mps": 1.5,
+  "seed": 42,
+  "duration_sec": 42.0,
+  "qr_target": {
+    "size_m": 2.0,
+    "walls_45deg_3m_enabled": true,
+    "north_m": 280.0,
+    "east_m": 0.0,
+    "expected_qr_text": "milliTeknoloji",
+    "mock_api_coord": {
+      "source": "mock_competition_server",
+      "endpoint": "/api/qr_koordinati",
+      "qrEnlem": 39.9251837,
+      "qrBoylam": 32.8540086,
+      "qrNorthM": 280.0,
+      "qrEastM": 0.0
+    }
+  },
+  "fsm_final_state": "COMPLETE",
+  "confirmed_qr_text": "milliTeknoloji",
+  "total_successful_reads": 28,
+  "dive_start_alt_m": 119.42,
+  "dive_end_alt_m": 45.04,
+  "abort_reason": "",
+  "judge": {
+    "valid_kamikaze": true,
+    "packets_submitted": 1,
+    "packets_valid": 1,
+    "packets_invalid": 0,
+    "total_score": 300.0,
+    "hss_violation_sec": 0.0,
+    "hss_penalty_pts": 0.0,
+    "min_alt_agl_m": 22.72,
+    "configured_floor_alt_m": 20.0,
+    "floor_alt_note": "[ASSUMPTION] Configurable floor; TEKNOFEST 2026 field min/max altitude limits are announced on competition day.",
+    "floor_breach_sec": 0.0,
+    "max_nz_g": 2.303,
+    "structural_g_exceeded": false,
+    "max_dive_speed_mps": 30.13,
+    "max_dive_pitch_deg": 38.54,
+    "ktr_424_theoretical_n_r80": 2.157
+  },
+  "packets": [
+    {
+      "packet_id": 1,
+      "dive_start_sim_sec": 10.48,
+      "dive_end_sim_sec": 16.44,
+      "dive_start_alt_m": 119.41659027451233,
+      "dive_end_alt_m": 45.04433746860996,
+      "kamikazeBaslangicZamani": {
+        "saat": 14,
+        "dakika": 30,
+        "saniye": 10,
+        "milisaniye": 480
+      },
+      "kamikazeBitisZamani": {
+        "saat": 14,
+        "dakika": 30,
+        "saniye": 16,
+        "milisaniye": 440
+      },
+      "qrMetni": "milliTeknoloji",
+      "qr_checksum": "939C8EAA",
+      "packet_sent_sim_sec": 16.44,
+      "packet_delay_ms": 0.0,
+      "detector_source": "vision_qr_numpy",
+      "consecutive_reads": 2,
+      "total_reads": 2,
+      "delivery_mode": "local_in_memory_no_http",
+      "http_status": null,
+      "judge_valid": true,
+      "judge_reason": "VALID_AUTONOMOUS_KAMIKAZE (+300)",
+      "judge_score_delta": 300.0,
+      "window_frames_total": 50,
+      "window_frames_gt_full_av": 32,
+      "window_frames_decoded_match": 25,
+      "window_unique_decoded_frames": 25
+    }
+  ],
+  "fidelity_boundaries": [
+    "Flight physics uses JSBSim talon1400.xml (aero/inertia tagged [ASSUMPTION] until flight-test ID).",
+    "L_KamikazeTest uses IMX477 2048x1536 1:1 central ROI crop / 76 deg rectilinear HFOV matching native 4056x3040 pixel pitch; simulated decode range does NOT prove physical camera MTF/motion-blur performance.",
+    "Configured safety altitude floor (default 20 m AGL) is an [ASSUMPTION]; official TEKNOFEST 2026 field min/max altitude limits are announced on competition day.",
+    "Independent frame-ID gating ensures cached camera frames (e.g. 8-10 FPS polled at 25 Hz) are never double-counted as consecutive QR reads.",
+    "Ground-truth QR projections & 45-degree wall visibility are reserved for independent judge audit and never fed to the QR detector."
+  ]
+}

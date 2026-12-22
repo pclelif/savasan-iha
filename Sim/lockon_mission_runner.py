@@ -63,7 +63,7 @@ ROOT = os.path.dirname(SIM_DIR)
 JSBSIM_ROOT = os.path.join(SIM_DIR, "JSBSim")
 sys.path.insert(0, SIM_DIR)
 
-from vision_detector import DetectionResult, KtrClassicCvDetector
+from vision_detector import DetectionResult, KtrClassicCvDetector, parse_tile_grid
 from lockon_judge import (
     AV_U_MAX,
     AV_U_MIN,
@@ -803,7 +803,9 @@ def run_mission(args) -> str:
     ctrl_r2 = RivalFlightController("rival_2", args.scenario, seed=args.seed)
     guidance = VisualServoPidGuidance(target_size_pct=8.8)
 
-    detector_cv = KtrClassicCvDetector()
+    tile_grid = parse_tile_grid(getattr(args, "tile_grid", "3x3"))
+    tiles_per_frame = int(getattr(args, "tiles_per_frame", 2))
+    detector_cv = KtrClassicCvDetector(tile_grid=tile_grid, tiles_per_frame=tiles_per_frame)
     fsm = LockOnStateMachine(
         required_lock_sec=4.0,
         submit_min_size_pct=args.min_size_pct,
@@ -966,28 +968,64 @@ def run_mission(args) -> str:
                 elif args.detector == "external" and not args.headless:
                     ext = shared.get("external_det")
                     ext_fresh = isinstance(ext, dict) and (time.perf_counter() - float(shared.get("external_det_wall", -100.0))) < 0.5
-                    if ext_fresh and ext.get("detected"):
-                        ah = ext.get("ah_box_uv", [0.0, 0.0, 0.0, 0.0])
-                        u0, v0, u1, v1 = [float(x) for x in ah]
-                        cx, cy = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
-                        bw, bh = (u1 - u0) * 100.0, (v1 - v0) * 100.0
-                        latest_det = DetectionResult(
-                            detected=True,
-                            detector_source=str(ext.get("detector_source", "external_ai")),
-                            target_id=str(ext.get("target_id", desired_tid)),
-                            confidence=float(ext.get("confidence", 0.9)),
-                            latency_ms=float(ext.get("latency_ms", 0.0)),
-                            ah_box_uv=(u0, v0, u1, v1),
-                            center_uv=(cx, cy),
-                            predicted_uv=None,
-                            vel_uv_per_frame=(0.0, 0.0),
-                            err_ex=(cx - 0.5) * 2.0,
-                            err_ey=(cy - 0.5) * 2.0,
-                            bbox_w_pct=bw,
-                            bbox_h_pct=bh,
-                            bbox_max_pct=max(bw, bh),
-                            candidate_count=1,
-                        )
+                    if ext_fresh:
+                        ext_grid = ext.get("scan_grid", [1, 1])
+                        sg = (int(ext_grid[0]), int(ext_grid[1])) if isinstance(ext_grid, list) and len(ext_grid) >= 2 else (1, 1)
+                        ext_tuv = ext.get("scan_tile_uv", [0.0, 0.0, 1.0, 1.0])
+                        tuv = tuple(float(x) for x in ext_tuv[:4]) if isinstance(ext_tuv, list) and len(ext_tuv) >= 4 else (0.0, 0.0, 1.0, 1.0)
+                        smode = str(ext.get("scan_mode", f"TILE_{sg[0]}X{sg[1]}" if (sg[0] > 1 or sg[1] > 1) else "FULL"))
+                        stidx = int(ext.get("scan_tile_idx", -1))
+                        stcnt = int(ext.get("scan_tile_count", sg[0] * sg[1]))
+                        if ext.get("detected"):
+                            ah = ext.get("ah_box_uv", [0.0, 0.0, 0.0, 0.0])
+                            u0, v0, u1, v1 = [float(x) for x in ah]
+                            cx, cy = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+                            bw, bh = (u1 - u0) * 100.0, (v1 - v0) * 100.0
+                            latest_det = DetectionResult(
+                                detected=True,
+                                detector_source=str(ext.get("detector_source", "external_ai")),
+                                target_id=str(ext.get("target_id", desired_tid)),
+                                confidence=float(ext.get("confidence", 0.9)),
+                                latency_ms=float(ext.get("latency_ms", 0.0)),
+                                ah_box_uv=(u0, v0, u1, v1),
+                                center_uv=(cx, cy),
+                                predicted_uv=None,
+                                vel_uv_per_frame=(0.0, 0.0),
+                                err_ex=(cx - 0.5) * 2.0,
+                                err_ey=(cy - 0.5) * 2.0,
+                                bbox_w_pct=bw,
+                                bbox_h_pct=bh,
+                                bbox_max_pct=max(bw, bh),
+                                candidate_count=1,
+                                scan_mode=smode,
+                                scan_grid=sg,
+                                scan_tile_idx=stidx,
+                                scan_tile_count=stcnt,
+                                scan_tile_uv=tuv,
+                            )
+                        else:
+                            latest_det = DetectionResult(
+                                detected=False,
+                                detector_source=str(ext.get("detector_source", "external_ai")),
+                                target_id=desired_tid,
+                                confidence=0.0,
+                                latency_ms=float(ext.get("latency_ms", 0.0)),
+                                ah_box_uv=(0.0, 0.0, 0.0, 0.0),
+                                center_uv=(-1.0, -1.0),
+                                predicted_uv=None,
+                                vel_uv_per_frame=(0.0, 0.0),
+                                err_ex=0.0,
+                                err_ey=0.0,
+                                bbox_w_pct=0.0,
+                                bbox_h_pct=0.0,
+                                bbox_max_pct=0.0,
+                                candidate_count=0,
+                                scan_mode=smode,
+                                scan_grid=sg,
+                                scan_tile_idx=stidx,
+                                scan_tile_count=stcnt,
+                                scan_tile_uv=tuv,
+                            )
                     else:
                         latest_det = None
                 else:
@@ -1057,7 +1095,7 @@ def run_mission(args) -> str:
                         f"judge={submitted_pkt.judge_verdict} ({submitted_pkt.judge_points:+d} pts)"
                     )
 
-                # Push live Detector AH + FSM state to Unreal UDP 5508
+                # Push live Detector AH + FSM + Tiled Search state to Unreal UDP 5508
                 if tx_sock is not None:
                     det_udp = {
                         "t": round(t_s, 3),
@@ -1070,7 +1108,7 @@ def run_mission(args) -> str:
                         "server_clock": server_clock,
                         "detected": det_ok,
                         "confidence": round(latest_det.confidence, 3) if det_ok else 0.0,
-                        "latency_ms": round(latest_det.latency_ms, 2) if det_ok else 0.0,
+                        "latency_ms": round(latest_det.latency_ms, 2) if latest_det else 0.0,
                         "ah_box_uv": [round(x, 5) for x in det_ah],
                         "predicted_uv": [round(x, 5) for x in latest_det.predicted_uv] if (det_ok and latest_det.predicted_uv) else None,
                         "err_ex": round(latest_det.err_ex, 4) if det_ok else 0.0,
@@ -1079,6 +1117,11 @@ def run_mission(args) -> str:
                         "required_lock_sec": fsm.required_lock_sec,
                         "locks_confirmed": fsm.locks_confirmed,
                         "packet_sent_count": len(fsm.packets_sent),
+                        "scan_mode": latest_det.scan_mode if latest_det else "FULL",
+                        "scan_grid": list(latest_det.scan_grid) if latest_det else [1, 1],
+                        "scan_tile_idx": latest_det.scan_tile_idx if latest_det else -1,
+                        "scan_tile_count": latest_det.scan_tile_count if latest_det else 1,
+                        "scan_tile_uv": [round(x, 4) for x in latest_det.scan_tile_uv] if latest_det else [0.0, 0.0, 1.0, 1.0],
                     }
                     if det_udp["predicted_uv"] is None:
                         del det_udp["predicted_uv"]
@@ -1294,7 +1337,19 @@ def main():
     p.add_argument("--wind-mps", type=float, default=0.0, help="Crosswind speed in m/s")
     p.add_argument("--duration", type=float, default=65.0, help="Mission duration in seconds")
     p.add_argument("--hz", type=float, default=80.0, help="Unreal UDP pose stream rate in Hz")
-    p.add_argument("--min-size-pct", type=float, default=6.0, help="Onboard lock submission threshold (% frame; 6.0 recommended)")
+    p.add_argument("--min-size-pct", type=float, default=6.0, help="Onboard lock submission threshold (%% frame; 6.0 recommended)")
+    p.add_argument(
+        "--tile-grid",
+        choices=("off", "2x2", "3x3", "4x3"),
+        default="3x3",
+        help="Adaptive SAHI tiled search grid when target is lost/distant (off, 2x2=4, 3x3=9, 4x3=12)",
+    )
+    p.add_argument(
+        "--tiles-per-frame",
+        type=int,
+        default=2,
+        help="Number of high-res tiles scanned per missed frame (0 = sweep all tiles in one frame)",
+    )
     p.add_argument("--seed", type=int, default=42, help="Deterministic random seed")
     p.add_argument("--record-video", action="store_true", help="Record competition-format annotated video frames (+ MP4 via ffmpeg)")
     p.add_argument("--headless", action="store_true", help="Run fast headless 6-DoF verification without Unreal Engine")

@@ -113,7 +113,29 @@ def test_cv_on_unreal_renders():
         )
         assert r1.detected and r1.target_id == "rival_1" and 0.40 <= r1.center_uv[0] <= 0.60, "Failed to localize Red Rival 1!"
         assert r2.detected and r2.target_id == "rival_2" and 0.15 <= r2.center_uv[0] <= 0.30, "Failed to localize Blue Rival 2!"
-    print("  PASSED: Real UE5 IMX477 CV detection verified for both Red Rival 1 and Blue Rival 2.")
+
+    # Test adaptive SAHI tiled search (2x2, 3x3, 4x3) on a tiny distant rival in a 1280x960 frame
+    # that single-pass downsampled detection misses!
+    sky = np.full((960, 1280, 3), (120, 165, 215), dtype=np.uint8)
+    # Place a small 9x4 px Crimson Red rival at u~0.78, v~0.28 (~0.7% width -> invisible at 320x240)
+    sky[268:272, 995:1004] = (232, 42, 46)
+    det_off = KtrClassicCvDetector(tile_grid=(1, 1))
+    res_off = det_off.detect_rgb(sky, desired_target="rival_1")
+    assert not res_off.detected, "Tiny distant rival should require tiled search"
+
+    for grid_spec, expected_n in (((2, 2), 4), ((3, 3), 9), ((4, 3), 12)):
+        det_tile = KtrClassicCvDetector(tile_grid=grid_spec, tiles_per_frame=0)
+        res_tile = det_tile.detect_rgb(sky, desired_target="rival_1")
+        assert res_tile.detected, f"Adaptive tiled search {grid_spec} failed to detect distant rival!"
+        assert res_tile.scan_grid == grid_spec and res_tile.scan_tile_count == expected_n
+        assert abs(res_tile.center_uv[0] - 0.781) < 0.02 and abs(res_tile.center_uv[1] - 0.281) < 0.02
+
+    # Verify round-robin tile cursor advances across missed frames on empty sky
+    empty_sky = np.full((960, 1280, 3), (120, 165, 215), dtype=np.uint8)
+    det_rr = KtrClassicCvDetector(tile_grid=(3, 3), tiles_per_frame=1)
+    seen_indices = [det_rr.detect_rgb(empty_sky, desired_target="rival_1").scan_tile_idx for _ in range(9)]
+    assert seen_indices == list(range(9)), f"Expected 0..8 tile sweep, got {seen_indices}"
+    print("  PASSED: Real UE5 IMX477 CV + adaptive 2x2/3x3/4x3 tiled search verified.")
 
 
 def _make_args(**kw):

@@ -1,0 +1,82 @@
+# SAS Aerospace — Talon 1400 Nose Mission Camera Calibration Profile
+# Hardware: Sony IMX477-160 12.3MP (160 deg FOV M12 Lens)
+#
+# IMPORTANT: Every provisional / estimated parameter below is explicitly tagged
+# with [ASSUMPTION] so it can be searched and replaced once physical ruler
+# measurements and real OpenCV checkerboard calibration are completed.
+
+schema_version: 1
+camera_name: "IMX477-160 Nose Mission Camera"
+sensor_model: "Sony IMX477 CMOS"
+
+# --- Confirmed hardware & sensor geometry (from datasheet) ---
+image_width: 4056
+image_height: 3040
+megapixels: 12.33
+pixel_pitch_um: 1.55
+sensor_width_mm: 6.2868
+sensor_height_mm: 4.7120
+sensor_diagonal_mm: 7.8566  # nominal 7.9 mm (7.86 mm)
+
+# --- Active simulation optical baseline (primary spec sheet retained) ---
+optics:
+  aperture_fstop: 2.2                    # Primary spec (secondary lens sheet reference: f/2.7)
+  target_hfov_deg: 118.0                 # Primary spec (secondary lens sheet reference: 117.6 deg)
+  target_vfov_deg: 87.0                  # Primary spec (secondary lens sheet reference: 85.6 deg)
+  target_dfov_deg: 160.0                 # Primary spec (secondary lens sheet reference: 154.2 deg)
+  bfl_mm_reference: 3.25                 # Back Focal Length from lens sheet (mechanical, not EFL)
+  max_distortion_percent: 16.0           # Spec limit: < 16%
+  hyperfocal_focus_distance_cm: 300.0    # [ASSUMPTION] Fixed M12 focus set to 3.0 m hyperfocal
+  unreal_prewarp_hfov_deg: 123.80        # [ASSUMPTION] Pre-distortion render HFOV in UE CineCamera
+  unreal_prewarp_focal_mm: 1.6784        # [ASSUMPTION] Derived UE CineCamera focal length for 123.80 deg
+
+# --- Camera mounting extrinsics relative to Talon 1400 body frame (+X fwd, +Y right, +Z up) ---
+extrinsics_ue_body_frame:
+  position_cm: [42.826, 0.0, 0.0]        # [ASSUMPTION] 0.5 cm ahead of imported Fuselage +X bound; replace after physical ruler measurement
+  rotation_deg:
+    roll: 0.0                            # Confirmed provisional schematic (0 deg)
+    pitch: -10.0                         # [ASSUMPTION] Provisional schematic (-10 deg nose-down until physical measurement)
+    yaw: 0.0                             # Confirmed provisional schematic (0 deg)
+  airframe_length_mm_reference: 830.0    # From Ek 3.1.1 internal layout schematic
+
+# --- Synthetic / Analytical OpenCV Intrinsic Matrix K (4056 x 3040) ---
+# [ASSUMPTION] Entire K matrix and distortion vectors below are analytically derived
+# from sensor specs and target 118 deg HFOV until physical OpenCV calibration is run.
+camera_matrix:                           # [ASSUMPTION] Synthetic pinhole-equivalent K for 118.0 deg HFOV
+  rows: 3
+  cols: 3
+  # fx = fy = (4056 / 2) / tan(118 deg / 2) = 2028 / 1.664279 = 1218.545 px (effective f = 1.889 mm)
+  # cx = 4056 / 2 = 2028.0 px, cy = 3040 / 2 = 1520.0 px
+  data:
+    - [1218.545,    0.0,   2028.0]
+    - [   0.0,   1218.545, 1520.0]
+    - [   0.0,      0.0,      1.0]
+
+# [ASSUMPTION] Synthetic OpenCV fisheye-equivalent focal length (equidistant r = f * theta for 118.0 deg HFOV)
+# f_fisheye_px = 2028 / (59 deg in rad) = 2028 / 1.029744 = 1969.42 px (f = 3.053 mm)
+fisheye_equivalent_reference:            # [ASSUMPTION] Analytical reference only
+  fx_px: 1969.42
+  fy_px: 1969.42
+  cx_px: 2028.0
+  cy_px: 1520.0
+  focal_length_mm: 3.053
+
+# --- Active Unreal Engine Post-Process Distortion Parameters (MI_IMX477_LensDistortion) ---
+# [ASSUMPTION] Parametric radial barrel model (< 16% SMIA TV distortion, ~15.5%, zero corner clipping).
+# Replace with measured OpenCV distortion coefficients after checkerboard calibration.
+unreal_lens_distortion_mi:
+  asset_path: "/Game/Talon1400/Materials/MI_IMX477_LensDistortion"
+  model: "parametric_radial_barrel"      # [ASSUMPTION]
+  EnableDistortion: 1.0
+  DistortionScale: 0.69041               # [ASSUMPTION]
+  DistortionK1: 0.19823                  # [ASSUMPTION]
+  DistortionK2: 0.0                      # [ASSUMPTION]
+  SensorAspectRatio: 1.334211
+  measured_smia_tv_distortion_pct: 15.5  # [ASSUMPTION] Analytical value (< 16% spec limit)
+
+# --- OpenCV plumb_bob distortion vector placeholder [k1, k2, p1, p2, k3] ---
+distortion_model: "plumb_bob"            # [ASSUMPTION] Placeholder until OpenCV calibration
+distortion_coefficients:                 # [ASSUMPTION] Synthetic pre-calibration estimate
+  rows: 1
+  cols: 5
+  data: [-0.24, 0.06, 0.0, 0.0, 0.0]     # [ASSUMPTION] Replace with cv2.calibrateCamera output

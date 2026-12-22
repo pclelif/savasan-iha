@@ -74,6 +74,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|FlightBridge") float StandbyAltCm = 200.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|FlightBridge") float StandbyPitchDeg = 12.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|FlightBridge") float ConnectionTimeoutSec = 0.75f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Simulation") bool bAutoStartJsbsimOnPlay = true;
 
 	// Outbound Unreal -> ROS 2 UDP JSON telemetry stream (Ubuntu / LAN / Tailscale / localhost ready)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|ROS2Telemetry") bool bEnableRosTelemetryOut = true;
@@ -120,6 +121,9 @@ private:
 	TWeakObjectPtr<UTalonControlsComponent> CachedControlsComp;
 
 	FTalonLiveFlightPacket LatestPacket;
+	double LatestSimTimeSecDouble = 0.0;
+	double EpochTimeOffsetSec = 0.0;
+	bool bHasEpochTimeOffset = false;
 	bool bHasReceivedPacket = false;
 	bool bBridgeConnected = false;
 	double LastPacketWorldTime = -100.0;
@@ -134,7 +138,10 @@ private:
 	FQuat RenderAircraftQuat = FQuat::Identity;
 	bool bRenderPoseInitialized = false;
 	float TimeSinceLastPacketSec = 0.0f;
+	FProcHandle AutoStreamProc;
 
+	void StartAutoFlightStream();
+	void StopAutoFlightStream();
 	void OpenSocket();
 	void CloseSocket();
 	bool EnsureRosTxSocket();

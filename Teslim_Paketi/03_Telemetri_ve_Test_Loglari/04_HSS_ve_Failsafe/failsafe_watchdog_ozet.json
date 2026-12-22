@@ -1,0 +1,85 @@
+{
+  "session": "hss_failsafe_false_det_watchdog_seed42_20261216_002821",
+  "map": "L_FailsafeTest",
+  "scenario": "failsafe_false_det_watchdog",
+  "seed": 42,
+  "wind_mps": 0.0,
+  "duration_sec": 35.0,
+  "hss_zone_source": "mock_competition_server",
+  "physics_source": "JSBSim_6DoF_talon1400",
+  "zones": [
+    {
+      "id": "hss_1",
+      "type": "HSS",
+      "n": 240.0,
+      "e": 60.0,
+      "radius_m": 50.0,
+      "pre_warning_sec": 0.0,
+      "activate_sec": 5.0,
+      "deactivate_sec": 120.0
+    }
+  ],
+  "metrics": {
+    "hss_violation_sec": 0.0,
+    "hss_penalty_pts": 0.0,
+    "hss_forced_landing": false,
+    "min_active_clearance_m": 39.6,
+    "hss_avoid_time_sec": 13.73,
+    "geofence_breach_count": 0,
+    "geofence_max_breach_sec": 0.0,
+    "geofence_penalty_pts": 0.0,
+    "geofence_disqualified": false,
+    "geofence_guard_activations": 0,
+    "telemetry_drop_count": 0,
+    "telemetry_missing_total_sec": 0.0,
+    "telemetry_expulsion_penalty_pts": 0.0,
+    "telemetry_forced_landing_required": false,
+    "rtl_activated": false,
+    "rtl_reached_home_orbit": false,
+    "rtl_orbit_hold_sec": 0.0,
+    "terminate_verified": false,
+    "termination_commands": null,
+    "false_detections_rejected": 201,
+    "false_locks_sent": 0,
+    "target_loss_fallback_verified": true,
+    "watchdog_triggered": true,
+    "min_alt_m": 93.67,
+    "max_alt_m": 101.97,
+    "min_nz_g": 0.92,
+    "max_nz_g": 1.22,
+    "total_penalty_pts": 0.0
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 6.32,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 20.05,
+      "mode": "TARGET_LOST_SEARCH",
+      "reason": "TARGET_LOST_FALLBACK"
+    },
+    {
+      "t": 22.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 27.0,
+      "mode": "SIM_WATCHDOG_HOLD",
+      "reason": "SIM_FREEZE_1.0s"
+    },
+    {
+      "t": 29.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    }
+  ],
+  "judge_events": []
+}

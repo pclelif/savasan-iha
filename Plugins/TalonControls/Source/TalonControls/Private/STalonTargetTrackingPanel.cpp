@@ -1,41 +1,14 @@
 #include "STalonTargetTrackingPanel.h"
+#include "TalonHudStyle.h"
 
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
-#include "Widgets/Input/SButton.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SBox.h"
-#include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
-#include "Widgets/Text/STextBlock.h"
-
-namespace TalonTrackColors
-{
-	// Talon translucent dark engineering glass palette (consistent with L_FlightTest)
-	static const FLinearColor PanelBg(0.05f, 0.06f, 0.09f, 0.56f);
-	static const FLinearColor PillBg(0.06f, 0.08f, 0.11f, 0.58f);
-	static const FLinearColor WellBg(0.02f, 0.03f, 0.05f, 0.46f);
-	static const FLinearColor Hairline(1.0f, 1.0f, 1.0f, 0.16f);
-	static const FLinearColor TextPrimary(0.96f, 0.98f, 1.00f, 0.99f);
-	static const FLinearColor TextMuted(0.76f, 0.82f, 0.88f, 0.94f);
-	static const FLinearColor TextSubtle(0.62f, 0.69f, 0.77f, 0.90f);
-
-	static const FLinearColor AccentOrange     = FLinearColor::FromSRGBColor(FColor(0xF2, 0x6A, 0x1B, 0xFF));
-	static const FLinearColor AccentOrangeSoft = FLinearColor::FromSRGBColor(FColor(0xFF, 0xA8, 0x4C, 0xFF));
-	static const FLinearColor AccentCyanMain   = FLinearColor::FromSRGBColor(FColor(0x52, 0xC4, 0xFF, 0xFF));
-	static const FLinearColor AccentRivalRed   = FLinearColor::FromSRGBColor(FColor(0xFF, 0x5A, 0x5F, 0xFF));
-	static const FLinearColor AccentGreen      = FLinearColor::FromSRGBColor(FColor(0x2E, 0xCC, 0x71, 0xFF));
-	static const FLinearColor AccentRedLock    = FLinearColor::FromSRGBColor(FColor(0xFF, 0x00, 0x00, 0xFF)); // Sartname #FF0000
-
-	static const FLinearColor BtnGlass(0.11f, 0.14f, 0.20f, 0.70f);
-	static const FLinearColor BtnActive(0.95f, 0.42f, 0.11f, 0.88f);
-	static const FLinearColor BtnGreen(0.14f, 0.56f, 0.34f, 0.84f);
-}
 
 // ============================================================================
-// STalonTargetReticleOverlay (Center IMX477 Camera Overlay)
+// STalonTargetReticleOverlay (Clean Broadcast AV + Rival Target Box)
 // ============================================================================
 
 void STalonTargetReticleOverlay::Construct(const FArguments& InArgs)
@@ -64,10 +37,7 @@ int32 STalonTargetReticleOverlay::OnPaint(
 	bool bParentEnabled) const
 {
 	const FVector2D ViewSize = AllottedGeometry.GetLocalSize();
-	if (ViewSize.X < 120.0 || ViewSize.Y < 120.0)
-	{
-		return LayerId;
-	}
+	if (ViewSize.X < 120.0 || ViewSize.Y < 120.0) return LayerId;
 
 	const float VW = static_cast<float>(ViewSize.X);
 	const float VH = static_cast<float>(ViewSize.Y);
@@ -90,66 +60,66 @@ int32 STalonTargetReticleOverlay::OnPaint(
 		DrawRect(X + W - Thick, Y, Thick, H, Col, Layer);
 	};
 
-	// 1. AV Hit Zone ([25%..75%] x [10%..90%]) in signature Talon Orange (#F26A1B), crisp 2.0px outline
-	const float AvL = VW * 0.25f;
-	const float AvT = VH * 0.10f;
-	const float AvW = VW * 0.50f;
-	const float AvH = VH * 0.80f;
-	const FLinearColor AvCol = Sample.bLockConditionMet
-		? FLinearColor(TalonTrackColors::AccentOrange.R, TalonTrackColors::AccentOrange.G, TalonTrackColors::AccentOrange.B, 0.94f)
-		: FLinearColor(TalonTrackColors::AccentOrange.R, TalonTrackColors::AccentOrange.G, TalonTrackColors::AccentOrange.B, 0.62f);
-	DrawOutline(AvL, AvT, AvW, AvH, 2.0f, AvCol, LayerId);
+	auto DrawCorners = [&](float L, float T, float R, float B, float Arm, float Thick, const FLinearColor& Col, int32 Layer)
+	{
+		const float A = FMath::Clamp(Arm, 5.0f, FMath::Min(R - L, B - T) * 0.45f);
+		DrawRect(L, T, A, Thick, Col, Layer);             DrawRect(L, T, Thick, A, Col, Layer);
+		DrawRect(R - A, T, A, Thick, Col, Layer);         DrawRect(R - Thick, T, Thick, A, Col, Layer);
+		DrawRect(L, B - Thick, A, Thick, Col, Layer);     DrawRect(L, B - A, Thick, A, Col, Layer);
+		DrawRect(R - A, B - Thick, A, Thick, Col, Layer); DrawRect(R - Thick, B - A, Thick, A, Col, Layer);
+	};
 
-	const float MidX = VW * 0.5f;
-	const float MidY = VH * 0.5f;
-	const FLinearColor CenterTick(1.0f, 1.0f, 1.0f, 0.26f);
+	// 1. AV Hit Zone ([25%..75%] x [10%..90%])
+	const float AvL = VW * 0.25f, AvT = VH * 0.10f, AvW = VW * 0.50f, AvH = VH * 0.80f;
+	const FLinearColor AvRimCol(TalonOsdStyle::Accent.R, TalonOsdStyle::Accent.G, TalonOsdStyle::Accent.B, Sample.bLockConditionMet ? 0.82f : 0.34f);
+	const FLinearColor AvCornerCol(TalonOsdStyle::Accent.R, TalonOsdStyle::Accent.G, TalonOsdStyle::Accent.B, Sample.bLockConditionMet ? 0.96f : 0.72f);
+	DrawOutline(AvL, AvT, AvW, AvH, 1.2f, AvRimCol, LayerId);
+	DrawCorners(AvL, AvT, AvL + AvW, AvT + AvH, 16.0f, 2.0f, AvCornerCol, LayerId);
+
+	const float MidX = VW * 0.5f, MidY = VH * 0.5f;
+	const FLinearColor CenterTick(1.0f, 1.0f, 1.0f, 0.30f);
 	DrawRect(MidX - 7.0f, MidY - 0.5f, 14.0f, 1.0f, CenterTick, LayerId);
 	DrawRect(MidX - 0.5f, MidY - 7.0f, 1.0f, 14.0f, CenterTick, LayerId);
 
-	// 2. Safety Separation warning (highest priority) or Out-of-Frame / Target Lost indicator
+	// 2. Concise Out-of-Frame / Safety Separation cue
 	if (Sample.bSafetySeparationActive || !Sample.bInFov)
 	{
 		FString WarnText;
-		FLinearColor WarnCol = TalonTrackColors::AccentOrangeSoft;
+		FLinearColor WarnCol = TalonOsdStyle::Amber;
 		if (Sample.bSafetySeparationActive)
 		{
-			WarnText = FString::Printf(TEXT("SAFETY SEPARATION ACTIVE  \u00B7  %.1f m"), Sample.Distance3DM);
-			WarnCol = TalonTrackColors::AccentRedLock;
+			WarnText = FString::Printf(TEXT("SAFETY SEP \u00B7 %.1fm"), Sample.Distance3DM);
+			WarnCol = TalonOsdStyle::AlertRed;
 		}
 		else if (!Sample.bInFrontOfCamera)
 		{
-			WarnText = FString::Printf(TEXT("TARGET LOST (BEHIND CAMERA)  \u00B7  %.1f m"), Sample.Distance3DM);
-			WarnCol = TalonTrackColors::AccentRivalRed;
+			WarnText = FString::Printf(TEXT("TARGET BEHIND \u00B7 %.0fm"), Sample.Distance3DM);
+			WarnCol = TalonOsdStyle::AlertRed;
 		}
 		else
 		{
 			const TCHAR* DirHint = (Sample.AzimuthDeg < -5.0f)
 				? TEXT("\u25C0 LEFT")
-				: ((Sample.AzimuthDeg > 5.0f) ? TEXT("RIGHT \u25B6") : TEXT("OUTSIDE"));
-			WarnText = FString::Printf(TEXT("TARGET OUT OF FRAME  \u00B7  %s %.0f\u00B0  \u00B7  %.1f m"),
-				DirHint, FMath::Abs(Sample.AzimuthDeg), Sample.Distance3DM);
+				: ((Sample.AzimuthDeg > 5.0f) ? TEXT("RIGHT \u25B6") : TEXT("OUT"));
+			WarnText = FString::Printf(TEXT("TARGET %s %.0f\u00B0 \u00B7 %.0fm"), DirHint, FMath::Abs(Sample.AzimuthDeg), Sample.Distance3DM);
 		}
 
 		const FSlateFontInfo WarnFont = FCoreStyle::GetDefaultFontStyle("Bold", 9);
 		const FVector2D WarnSz = FontMeasure->Measure(WarnText, WarnFont);
-		const float PadX = 12.0f;
-		const float PadY = 5.0f;
+		const float PadX = 10.0f, PadY = 4.0f;
 		const float BoxW = static_cast<float>(WarnSz.X) + PadX * 2.0f;
 		const float BoxH = static_cast<float>(WarnSz.Y) + PadY * 2.0f;
 		const float BoxX = (VW - BoxW) * 0.5f;
-		const float BoxY = 56.0f;
-
-		DrawRect(BoxX, BoxY, BoxW, BoxH, FLinearColor(0.05f, 0.06f, 0.09f, 0.78f), LayerId + 2);
-		DrawOutline(BoxX, BoxY, BoxW, BoxH, 1.2f, WarnCol, LayerId + 2);
+		const float BoxY = 52.0f;
+		DrawRect(BoxX, BoxY, BoxW, BoxH, TalonOsdStyle::BarBg, LayerId + 2);
+		DrawOutline(BoxX, BoxY, BoxW, BoxH, 1.0f, WarnCol, LayerId + 2);
 		FSlateDrawElement::MakeText(
 			OutDrawElements, LayerId + 3,
 			AllottedGeometry.ToPaintGeometry(FVector2f(WarnSz.X + 4.0, WarnSz.Y + 2.0), FSlateLayoutTransform(FVector2f(BoxX + PadX, BoxY + PadY))),
 			WarnText, WarnFont, ESlateDrawEffect::None, WarnCol);
 	}
 
-	// 3. Target Bounding Box (AH), Center '+' Marker, Name & Distance
-	// Re-project directly at Slate OnPaint time (AFTER PlayerCameraManager::UpdateCamera has finalized this frame's
-	// camera matrix) using UE's exact PC->ProjectWorldLocationToScreen -> identical accuracy when stationary AND 0-frame lag when flying!
+	// 3. Zero-lag Live Target Bounding Box
 	FVector2D LiveCenterUv, LiveMinUv, LiveMaxUv;
 	bool bLiveOk = false;
 	if (const ATalonTargetTrackingManager* Mgr = Manager.Get())
@@ -165,7 +135,6 @@ int32 STalonTargetReticleOverlay::OnPaint(
 	const bool bUseSampleVp = Sample.bViewportProjected;
 	const float Cx = static_cast<float>((bLiveOk ? LiveCenterUv.X : (bUseSampleVp ? Sample.ViewportDistortedUv.X : Sample.DistortedUv.X)) * VW);
 	const float Cy = static_cast<float>((bLiveOk ? LiveCenterUv.Y : (bUseSampleVp ? Sample.ViewportDistortedUv.Y : Sample.DistortedUv.Y)) * VH);
-
 	const float MinX = static_cast<float>((bLiveOk ? LiveMinUv.X : Sample.ViewportBBoxMinUv.X) * VW);
 	const float MinY = static_cast<float>((bLiveOk ? LiveMinUv.Y : Sample.ViewportBBoxMinUv.Y) * VH);
 	const float MaxX = static_cast<float>((bLiveOk ? LiveMaxUv.X : Sample.ViewportBBoxMaxUv.X) * VW);
@@ -176,12 +145,11 @@ int32 STalonTargetReticleOverlay::OnPaint(
 	const float BoxT = FMath::Clamp(MinY - Pad, 2.0f, VH - 18.0f);
 	const float BoxR = FMath::Clamp(MaxX + Pad, BoxL + 14.0f, VW - 2.0f);
 	const float BoxB = FMath::Clamp(MaxY + Pad, BoxT + 14.0f, VH - 2.0f);
-	const float BoxW = BoxR - BoxL;
-	const float BoxH = BoxB - BoxT;
+	const float BoxW = BoxR - BoxL, BoxH = BoxB - BoxT;
 
 	const FLinearColor BoxCol = Sample.bLockConditionMet
-		? TalonTrackColors::AccentRedLock
-		: (Sample.bInFov ? TalonTrackColors::AccentGreen : TalonTrackColors::AccentOrangeSoft);
+		? TalonOsdStyle::LockRed
+		: (Sample.bInFov ? TalonOsdStyle::Green : TalonOsdStyle::Amber);
 
 	if (Sample.bLockConditionMet)
 	{
@@ -189,574 +157,247 @@ int32 STalonTargetReticleOverlay::OnPaint(
 	}
 	else
 	{
-		const float Arm = FMath::Clamp(FMath::Min(BoxW, BoxH) * 0.30f, 6.0f, 16.0f);
-		const float Thick = 1.8f;
-		DrawRect(BoxL, BoxT, Arm, Thick, BoxCol, LayerId + 2);
-		DrawRect(BoxL, BoxT, Thick, Arm, BoxCol, LayerId + 2);
-		DrawRect(BoxR - Arm, BoxT, Arm, Thick, BoxCol, LayerId + 2);
-		DrawRect(BoxR - Thick, BoxT, Thick, Arm, BoxCol, LayerId + 2);
-		DrawRect(BoxL, BoxB - Thick, Arm, Thick, BoxCol, LayerId + 2);
-		DrawRect(BoxL, BoxB - Arm, Thick, Arm, BoxCol, LayerId + 2);
-		DrawRect(BoxR - Arm, BoxB - Thick, Arm, Thick, BoxCol, LayerId + 2);
-		DrawRect(BoxR - Thick, BoxB - Arm, Thick, Arm, BoxCol, LayerId + 2);
+		DrawCorners(BoxL, BoxT, BoxR, BoxB, FMath::Clamp(FMath::Min(BoxW, BoxH) * 0.30f, 6.0f, 16.0f), 1.8f, BoxCol, LayerId + 2);
 	}
 
-	// Center '+' marker on rival target
 	if (Cx >= 0.0f && Cx <= VW && Cy >= 0.0f && Cy <= VH)
 	{
-		DrawRect(Cx - 5.0f, Cy - 0.6f, 10.0f, 1.2f, BoxCol, LayerId + 2);
-		DrawRect(Cx - 0.6f, Cy - 5.0f, 1.2f, 10.0f, BoxCol, LayerId + 2);
+		DrawRect(Cx - 4.5f, Cy - 0.5f, 9.0f, 1.0f, BoxCol, LayerId + 2);
+		DrawRect(Cx - 0.5f, Cy - 4.5f, 1.0f, 9.0f, BoxCol, LayerId + 2);
 	}
 
-	// Compact label: Target name & distance (+ lock progress when locking)
 	const FSlateFontInfo TagFont = FCoreStyle::GetDefaultFontStyle("Bold", 8);
 	const FString LabelTag = Sample.bLockAchieved
-		? FString::Printf(TEXT("RIVAL (GT ORACLE LOCKED %.1fs)  \u00B7  %.1f m"), Sample.ContinuousLockSec, Sample.Distance3DM)
+		? FString::Printf(TEXT("RIVAL \u00B7 LOCKED %.1fs \u00B7 %.0fm"), Sample.ContinuousLockSec, Sample.Distance3DM)
 		: (Sample.bLockConditionMet
-			? FString::Printf(TEXT("RIVAL (GT ORACLE %.1f/%.1fs)  \u00B7  %.1f m"), Sample.ContinuousLockSec, Sample.RequiredLockSec, Sample.Distance3DM)
-			: FString::Printf(TEXT("RIVAL  \u00B7  %.1f m"), Sample.Distance3DM));
+			? FString::Printf(TEXT("RIVAL \u00B7 %.1f/%.0fs \u00B7 %.0fm"), Sample.ContinuousLockSec, Sample.RequiredLockSec, Sample.Distance3DM)
+			: FString::Printf(TEXT("RIVAL \u00B7 %.0fm"), Sample.Distance3DM));
 	const FVector2D TagSz = FontMeasure->Measure(LabelTag, TagFont);
 	const float TagX = FMath::Clamp(BoxL, 4.0f, VW - static_cast<float>(TagSz.X) - 10.0f);
 	const float TagY = FMath::Max(4.0f, BoxT - static_cast<float>(TagSz.Y) - 6.0f);
 
-	DrawRect(TagX - 4.0f, TagY - 2.0f, static_cast<float>(TagSz.X) + 8.0f, static_cast<float>(TagSz.Y) + 4.0f, FLinearColor(0.03f, 0.04f, 0.07f, 0.72f), LayerId + 2);
+	DrawRect(TagX - 4.0f, TagY - 2.0f, static_cast<float>(TagSz.X) + 8.0f, static_cast<float>(TagSz.Y) + 4.0f, FLinearColor(0.03f, 0.04f, 0.06f, 0.68f), LayerId + 2);
 	FSlateDrawElement::MakeText(
 		OutDrawElements, LayerId + 3,
 		AllottedGeometry.ToPaintGeometry(FVector2f(TagSz.X + 4.0, TagSz.Y + 2.0), FSlateLayoutTransform(FVector2f(TagX, TagY))),
 		LabelTag, TagFont, ESlateDrawEffect::None, BoxCol);
 
-	// Compact lock progress bar beneath AH box only when actively locking
 	if (Sample.bLockConditionMet && Sample.ContinuousLockSec > 0.0f)
 	{
-		const float BarW = FMath::Max(BoxW, 56.0f);
-		const float BarH = 3.0f;
+		const float BarW = FMath::Max(BoxW, 54.0f);
 		const float BarX = FMath::Clamp(Cx - BarW * 0.5f, 4.0f, VW - BarW - 4.0f);
-		const float BarY = FMath::Min(VH - 8.0f, BoxB + 5.0f);
+		const float BarY = FMath::Min(VH - 42.0f, BoxB + 5.0f);
 		const float Frac = FMath::Clamp(Sample.ContinuousLockSec / FMath::Max(0.1f, Sample.RequiredLockSec), 0.0f, 1.0f);
-		DrawRect(BarX, BarY, BarW, BarH, FLinearColor(0.05f, 0.06f, 0.09f, 0.72f), LayerId + 2);
-		DrawRect(BarX, BarY, BarW * Frac, BarH, Sample.bLockAchieved ? TalonTrackColors::AccentGreen : TalonTrackColors::AccentRedLock, LayerId + 3);
+		DrawRect(BarX, BarY, BarW, 3.0f, FLinearColor(0.04f, 0.05f, 0.08f, 0.70f), LayerId + 2);
+		DrawRect(BarX, BarY, BarW * Frac, 3.0f, Sample.bLockAchieved ? TalonOsdStyle::Green : TalonOsdStyle::LockRed, LayerId + 3);
 	}
 
 	return LayerId + 4;
 }
 
 // ============================================================================
-// STalonTargetTrackingPanel (Redesigned Telemetry + Top Shortcuts + Controls)
+// STalonTargetTrackingPanel (Broadcast OSD + Collapsible TAB Tools Drawer)
 // ============================================================================
 
 void STalonTargetTrackingPanel::Construct(const FArguments& InArgs)
 {
 	Manager = InArgs._Manager;
+	TalonOsdStyle::InitFlatButtonStyles(FlatBtnStyle, FlatPillStyle);
 
-	const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("WhiteBrush");
+	const FSlateFontInfo FontPill = FCoreStyle::GetDefaultFontStyle("Bold", 9);
+	const FSlateFontInfo FontSec  = FCoreStyle::GetDefaultFontStyle("Bold", 7);
 
-	FSlateBrush NormalBrush;
-	NormalBrush.DrawAs = ESlateBrushDrawType::Box;
-	NormalBrush.TintColor = FSlateColor(FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
-
-	FSlateBrush HoverBrush = NormalBrush;
-	HoverBrush.TintColor = FSlateColor(FLinearColor(1.20f, 1.20f, 1.20f, 1.0f));
-
-	FSlateBrush PressBrush = NormalBrush;
-	PressBrush.TintColor = FSlateColor(FLinearColor(0.86f, 0.86f, 0.86f, 1.0f));
-
-	FlatGlassButtonStyle = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
-	FlatGlassButtonStyle.SetNormal(NormalBrush);
-	FlatGlassButtonStyle.SetHovered(HoverBrush);
-	FlatGlassButtonStyle.SetPressed(PressBrush);
-	FlatGlassButtonStyle.SetNormalPadding(FMargin(8.0f, 5.0f));
-	FlatGlassButtonStyle.SetPressedPadding(FMargin(8.0f, 5.5f, 8.0f, 4.5f));
-
-	FlatPillButtonStyle = FlatGlassButtonStyle;
-	FlatPillButtonStyle.SetNormalPadding(FMargin(11.0f, 5.0f));
-	FlatPillButtonStyle.SetPressedPadding(FMargin(11.0f, 5.5f, 11.0f, 4.5f));
-
-	const FSlateFontInfo FontHeader  = FCoreStyle::GetDefaultFontStyle("Bold", 10);
-	const FSlateFontInfo FontSection = FCoreStyle::GetDefaultFontStyle("Bold", 7);
-	const FSlateFontInfo FontValBig  = FCoreStyle::GetDefaultFontStyle("Bold", 12);
-	const FSlateFontInfo FontSmall   = FCoreStyle::GetDefaultFontStyle("Regular", 8);
-	const FSlateFontInfo FontBtn     = FCoreStyle::GetDefaultFontStyle("Bold", 8);
-	const FSlateFontInfo FontPill    = FCoreStyle::GetDefaultFontStyle("Bold", 9);
-
-	auto MakeDivider = [&]() -> TSharedRef<SWidget>
-	{
-		return SNew(SBox).HeightOverride(1.0f)
-		[
-			SNew(SBorder).BorderImage(WhiteBrush).BorderBackgroundColor(TalonTrackColors::Hairline)
-		];
-	};
-
-	auto MakeGlassButton = [&](TAttribute<FText> Label, FOnClicked OnClicked, TAttribute<FSlateColor> BgColor) -> TSharedRef<SWidget>
-	{
-		return SNew(SBorder)
-			.BorderImage(WhiteBrush)
-			.BorderBackgroundColor(TalonTrackColors::Hairline)
-			.Padding(FMargin(1.0f))
-			[
-				SNew(SButton)
-				.ButtonStyle(&FlatGlassButtonStyle)
-				.ButtonColorAndOpacity(BgColor)
-				.OnClicked(OnClicked)
-				[
-					SNew(STextBlock)
-					.Text(Label)
-					.Font(FontBtn)
-					.ColorAndOpacity(TalonTrackColors::TextPrimary)
-					.Justification(ETextJustify::Center)
-				]
-			];
-	};
-
-	auto MakeTopPillBtn = [&](TAttribute<FText> Label, FOnClicked OnClicked, bool bAccentBar) -> TSharedRef<SWidget>
-	{
-		return SNew(SBorder)
-			.BorderImage(WhiteBrush)
-			.BorderBackgroundColor(TalonTrackColors::Hairline)
-			.Padding(FMargin(1.0f))
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.WidthOverride(bAccentBar ? 2.5f : 0.0f)
-					[
-						SNew(SBorder)
-						.BorderImage(WhiteBrush)
-						.BorderBackgroundColor(TalonTrackColors::AccentOrange)
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SButton)
-					.ButtonStyle(&FlatPillButtonStyle)
-					.ButtonColorAndOpacity(TalonTrackColors::PillBg)
-					.OnClicked(OnClicked)
-					[
-						SNew(STextBlock)
-						.Text(Label)
-						.Font(FontPill)
-						.ColorAndOpacity(TalonTrackColors::TextPrimary)
-					]
-				]
-			];
-	};
-
-	auto MakeMetricWell = [&](
-		const FString& Title,
-		TAttribute<FText> BigVal,
-		TAttribute<FText> SubVal,
-		TAttribute<FSlateColor> ValColor) -> TSharedRef<SWidget>
-	{
-		return SNew(SBorder)
-			.BorderImage(WhiteBrush)
-			.BorderBackgroundColor(TalonTrackColors::WellBg)
-			.Padding(FMargin(8.0f, 5.0f))
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Title))
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextSubtle)
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 1, 0, 1)
-				[
-					SNew(STextBlock)
-					.Text(BigVal)
-					.Font(FontValBig)
-					.ColorAndOpacity(ValColor)
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(STextBlock)
-					.Text(SubVal)
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextMuted)
-				]
-			];
-	};
-
-	auto WrapGlassCard = [&](TSharedRef<SWidget> Content, float Width) -> TSharedRef<SWidget>
-	{
-		return SNew(SBox)
-			.WidthOverride(Width)
-			[
-				SNew(SBorder)
-				.BorderImage(WhiteBrush)
-				.BorderBackgroundColor(TalonTrackColors::Hairline)
-				.Padding(FMargin(1.0f))
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth()
-					[
-						SNew(SBox)
-						.WidthOverride(2.5f)
-						[
-							SNew(SBorder)
-							.BorderImage(WhiteBrush)
-							.BorderBackgroundColor(TalonTrackColors::AccentOrange)
-						]
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					[
-						SNew(SBorder)
-						.BorderImage(WhiteBrush)
-						.BorderBackgroundColor(TalonTrackColors::PanelBg)
-						.Padding(FMargin(11.0f, 9.0f))
-						[
-							Content
-						]
-					]
-				]
-			];
-	};
-
-	// =========================================================================
-	// LEFT PANEL — TELEMETRY (Main UAV clearly separated from Rival Target)
-	// =========================================================================
-	TSharedRef<SWidget> LeftTelemetryCard = WrapGlassCard(
-		SNew(SVerticalBox)
-		// Header: Scenario name + Simulation Time + LIVE/PAUSED badge
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(this, &STalonTargetTrackingPanel::GetScenarioHeaderText)
-				.Font(FontHeader)
-				.ColorAndOpacity(TalonTrackColors::AccentOrange)
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(this, &STalonTargetTrackingPanel::GetScenarioStateText)
-				.Font(FontSection)
-				.ColorAndOpacity(this, &STalonTargetTrackingPanel::GetScenarioStateColor)
-			]
-		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)[ MakeDivider() ]
-
-		// SECTION 1: MAIN AIRCRAFT (clearly distinguished in cyan)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+	// Top-Left Status Pill
+	TSharedRef<SWidget> StatusPill = TalonOsdStyle::MakeOsdPill(
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
 			SNew(STextBlock)
-			.Text(FText::FromString(TEXT("MAIN UAV  \u00B7  TALON-1400")))
-			.Font(FontSection)
-			.ColorAndOpacity(TalonTrackColors::AccentCyanMain)
+			.Text(this, &STalonTargetTrackingPanel::GetStatusPillText)
+			.Font(FontPill)
+			.ColorAndOpacity(this, &STalonTargetTrackingPanel::GetStatusPillColor)
 		]
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 7)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 		[
-			SNew(SBorder)
-			.BorderImage(WhiteBrush)
-			.BorderBackgroundColor(TalonTrackColors::WellBg)
-			.Padding(FMargin(8.0f, 5.0f))
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetMainSpeedText)
-					.Font(FontValBig)
-					.ColorAndOpacity(TalonTrackColors::AccentCyanMain)
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 1, 0, 0)
-				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetMainStateSubText)
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextMuted)
-				]
-			]
-		]
-
-		// SECTION 2: RIVAL TARGET (clearly distinguished in crimson/red)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("RIVAL TARGET  \u00B7  IMX477 TRACKING")))
-				.Font(FontSection)
-				.ColorAndOpacity(TalonTrackColors::AccentRivalRed)
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(this, &STalonTargetTrackingPanel::GetVisibilityBadgeText)
-				.Font(FontSection)
-				.ColorAndOpacity(this, &STalonTargetTrackingPanel::GetVisibilityBadgeColor)
-			]
-		]
-		// Row A: Target Distance (3D / Horiz / Vert) + Target Pixel Size & Occupancy %
-		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 6, 0)
-			[
-				MakeMetricWell(
-					TEXT("DISTANCE (3D)"),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetDistance3DText),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetDistanceHVText),
-					TalonTrackColors::TextPrimary)
-			]
-			+ SHorizontalBox::Slot().FillWidth(1.0f)
-			[
-				MakeMetricWell(
-					TEXT("TARGET SIZE / OCC"),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTargetSizeText),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTargetSizeSubText),
-					TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetTargetSizeColor))
-			]
-		]
-		// Row B: Lock Duration (X.X / 4.0 s) + Camera 4K Pixel Coords
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 6, 0)
-			[
-				MakeMetricWell(
-					TEXT("GT ORACLE LOCK DURATION"),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetLockDurationText),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetLockSubText),
-					TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetLockColor))
-			]
-			+ SHorizontalBox::Slot().FillWidth(1.0f)
-			[
-				MakeMetricWell(
-					TEXT("IMX477 4K PIXEL"),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetPixelCoordsText),
-					TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetPixelCoordsSubText),
-					TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetPixelCoordsColor))
-			]
+			SNew(STextBlock)
+			.Text(this, &STalonTargetTrackingPanel::GetScenarioNameTag)
+			.Font(FontSec)
+			.ColorAndOpacity(TalonOsdStyle::TextMuted)
 		],
-		304.0f);
+		TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetStatusPillColor));
 
-	// =========================================================================
-	// RIGHT PANEL — SIMPLIFIED SCENARIO CONTROLS (Toggled with HUD via H)
-	// =========================================================================
-	TSharedRef<SWidget> RightControlsDrawer =
-		WrapGlassCard(
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("SCENARIO CONTROLS")))
-					.Font(FontHeader)
-					.ColorAndOpacity(TalonTrackColors::AccentOrange)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("[H] HUD")))
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextSubtle)
-				]
-			]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)[ MakeDivider() ]
+	// Top-Center Camera + Play + Tools + Hide
+	TSharedRef<SWidget> TopCenterBar = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
+		[
+			TalonOsdStyle::MakeOsdPillButton(&FlatPillStyle,
+				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTopCameraPillText),
+				TalonOsdStyle::TextPrimary,
+				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleCameraClicked),
+				TalonOsdStyle::Accent, true)
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
+		[
+			TalonOsdStyle::MakeOsdPillButton(&FlatPillStyle,
+				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTopPlayPillText),
+				TalonOsdStyle::TextPrimary,
+				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleScenarioClicked))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
+		[
+			TalonOsdStyle::MakeOsdPillButton(&FlatPillStyle,
+				FText::FromString(TEXT("TAB \u00B7 TOOLS")),
+				TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetToolsPillTextColor),
+				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleToolsClicked),
+				FSlateColor(FLinearColor::Transparent), false,
+				TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetToolsPillBgColor))
+		]
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			TalonOsdStyle::MakeOsdPillButton(&FlatPillStyle,
+				FText::FromString(TEXT("H")),
+				TalonOsdStyle::TextMuted,
+				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleHudClicked))
+		];
 
-				// Simulation Start/Pause + Reset
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
+	// Bottom-Center Broadcast Telemetry Strip
+	TSharedRef<SWidget> BottomStrip = TalonOsdStyle::WrapBottomStrip(
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ TalonOsdStyle::MakeOsdDatum(TEXT("IAS"), TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetIasText)) ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ TalonOsdStyle::MakeOsdDatum(TEXT("ALT"), TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetAltText)) ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			TalonOsdStyle::MakeOsdDatum(TEXT("DIST"),
+				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetDistText),
+				TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetDistColor))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			TalonOsdStyle::MakeOsdDatum(TEXT("SIZE"),
+				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetSizeText),
+				TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSizeColor))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+		[
+			TalonOsdStyle::MakeOsdDatum(TEXT("LOCK"),
+				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetLockText),
+				TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetLockColor))
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0)[ TalonOsdStyle::MakeVertSep() ]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ TalonOsdStyle::MakeOsdDatum(TEXT("TIME"), TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetSimTimeText), TalonOsdStyle::TextMuted) ]);
+
+	// Collapsible Right Tools Drawer (Hidden by default; TAB)
+	auto MakeRouteBtn = [&](const FString& Txt, ETalonTargetRoutePreset P) -> TSharedRef<SWidget>
+	{
+		return TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(Txt),
+			FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, P),
+			TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, P));
+	};
+
+	TSharedRef<SWidget> ToolsDrawer = SNew(SBox)
+		.Visibility(this, &STalonTargetTrackingPanel::GetToolsDrawerVisibility)
+		[
+			TalonOsdStyle::WrapToolsDrawer(TEXT("TRACKING TOOLS"),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.25f).Padding(0, 0, 5, 0)
+					+ SHorizontalBox::Slot().FillWidth(1.2f).Padding(0, 0, 4, 0)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetScenarioToggleLabel),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleScenarioClicked),
 							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetScenarioButtonColor))
 					]
-					+ SHorizontalBox::Slot().FillWidth(0.85f)
+					+ SHorizontalBox::Slot().FillWidth(0.8f)
 					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Reset Sim")),
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("Reset")),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnResetScenarioClicked),
-							TalonTrackColors::BtnGlass)
+							TalonOsdStyle::BtnIdle)
 					]
 				]
-				// Rival Pause/Resume + Reset Rival
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 7)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.1f).Padding(0, 0, 5, 0)
+					+ SHorizontalBox::Slot().FillWidth(1.1f).Padding(0, 0, 4, 0)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetRivalToggleLabel),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleRivalClicked),
-							TalonTrackColors::BtnGlass)
+							TalonOsdStyle::BtnIdle)
 					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
+					+ SHorizontalBox::Slot().FillWidth(0.9f)
 					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Reset Rival")),
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("Reset Rival")),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnResetRivalClicked),
-							TalonTrackColors::BtnGlass)
-					]
-				]
-
-				// 5 Repeatable Scenario Presets
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("SCENARIO PRESETS")))
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextSubtle)
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 4, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Close Follow")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, ETalonTargetRoutePreset::CloseFollow),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, ETalonTargetRoutePreset::CloseFollow))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Approach")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, ETalonTargetRoutePreset::Approach),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, ETalonTargetRoutePreset::Approach))
+							TalonOsdStyle::BtnIdle)
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 4, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Lateral Pass")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, ETalonTargetRoutePreset::LateralPass),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, ETalonTargetRoutePreset::LateralPass))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("Distant Target")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, ETalonTargetRoutePreset::DistantTarget),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, ETalonTargetRoutePreset::DistantTarget))
-					]
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 8)
-				[
-					MakeGlassButton(
-						FText::FromString(TEXT("Exit & Re-enter")),
-						FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectRouteClicked, ETalonTargetRoutePreset::ExitAndReenter),
-						TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetRouteButtonColor, ETalonTargetRoutePreset::ExitAndReenter))
-				]
-
-				// Discrete one-click Rival Speed & Altitude preset chips (repeatable, zero slider fiddling)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
-				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetSpeedLabelText)
-					.Font(FontSmall)
-					.ColorAndOpacity(TalonTrackColors::TextPrimary)
-				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("6")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 6.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 6.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("9")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 9.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 9.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("12")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 12.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 12.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("16")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 16.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 16.0f))
-					]
+					SNew(STextBlock).Text(FText::FromString(TEXT("PRESETS"))).Font(FontSec).ColorAndOpacity(TalonOsdStyle::TextDim)
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
 				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetAltOffsetLabelText)
-					.Font(FontSmall)
-					.ColorAndOpacity(TalonTrackColors::TextMuted)
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ MakeRouteBtn(TEXT("Close Follow"), ETalonTargetRoutePreset::CloseFollow) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)[ MakeRouteBtn(TEXT("Approach"), ETalonTargetRoutePreset::Approach) ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ MakeRouteBtn(TEXT("Lateral Pass"), ETalonTargetRoutePreset::LateralPass) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)[ MakeRouteBtn(TEXT("Distant"), ETalonTargetRoutePreset::DistantTarget) ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 7)
+				[
+					MakeRouteBtn(TEXT("Exit & Re-enter"), ETalonTargetRoutePreset::ExitAndReenter)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+				[
+					SNew(STextBlock).Text(this, &STalonTargetTrackingPanel::GetSpeedLabelText).Font(FontSec).ColorAndOpacity(TalonOsdStyle::TextDim)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("6")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 6.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 6.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("9")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 9.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 9.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("12")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 12.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 12.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("16")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectSpeedPresetClicked, 16.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetSpeedPresetButtonColor, 16.0f)) ]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 3)
+				[
+					SNew(STextBlock).Text(this, &STalonTargetTrackingPanel::GetAltOffsetLabelText).Font(FontSec).ColorAndOpacity(TalonOsdStyle::TextDim)
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 7)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("-5m")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, -5.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, -5.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("0m")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 0.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 0.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("+10m")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 10.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 10.0f))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					[
-						MakeGlassButton(
-							FText::FromString(TEXT("+20m")),
-							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 20.0f),
-							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 20.0f))
-					]
-				]
-
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)[ MakeDivider() ]
-
-				// Scenario Time, Automatic Recording Status & Optional Manual 4K Raw Frame
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
-				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetRightTimeAndLogText)
-					.Font(FontBtn)
-					.ColorAndOpacity(this, &STalonTargetTrackingPanel::GetRightLogColor)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("-5m")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, -5.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, -5.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("0m")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 0.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 0.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 3, 0)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("+10m")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 10.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 10.0f)) ]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)[ TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle, FText::FromString(TEXT("+20m")), FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnSelectAltPresetClicked, 20.0f), TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAltPresetButtonColor, 20.0f)) ]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0, 0, 4, 0)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTrailsLabel),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleTrailsClicked),
-							TalonTrackColors::BtnGlass)
+							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetTrailsBtnColor))
 					]
 					+ SHorizontalBox::Slot().FillWidth(1.0f)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetAutoReengageLabel),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleAutoReengageClicked),
-							TalonTrackColors::BtnGlass)
+							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetAutoReengageBtnColor))
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
@@ -764,495 +405,273 @@ void STalonTargetTrackingPanel::Construct(const FArguments& InArgs)
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().FillWidth(1.1f).Padding(0, 0, 4, 0)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							FText::FromString(TEXT("4K Raw + YOLO")),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnCapture4KRawClicked),
-							TalonTrackColors::BtnGlass)
+							TalonOsdStyle::BtnIdle)
 					]
 					+ SHorizontalBox::Slot().FillWidth(0.9f)
 					[
-						MakeGlassButton(
+						TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
 							TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetReticleLabel),
 							FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleReticleClicked),
-							TalonTrackColors::BtnGlass)
+							TAttribute<FSlateColor>::CreateSP(this, &STalonTargetTrackingPanel::GetReticleBtnColor))
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(STextBlock)
-					.Text(this, &STalonTargetTrackingPanel::GetFooterStatusText)
-					.Font(FontSection)
-					.ColorAndOpacity(TalonTrackColors::TextSubtle)
-					.AutoWrapText(true)
+					SNew(STextBlock).Text(this, &STalonTargetTrackingPanel::GetFooterStatusText).Font(FontSec).ColorAndOpacity(TalonOsdStyle::TextDim).AutoWrapText(true)
 				],
-				264.0f);
-
-	// =========================================================================
-	// TOP — SHORTCUTS (C Camera, SPACE Pause, T Target Overlay, H HUD)
-	// =========================================================================
-	TSharedRef<SWidget> TopCenterBar = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
-		[
-			MakeTopPillBtn(
-				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTopCameraPillText),
-				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleCameraClicked),
-				true)
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
-		[
-			MakeTopPillBtn(
-				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTopPlayPillText),
-				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleScenarioClicked),
-				false)
-		]
-		+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)
-		[
-			MakeTopPillBtn(
-				TAttribute<FText>::CreateSP(this, &STalonTargetTrackingPanel::GetTopTargetOverlayPillText),
-				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleReticleClicked),
-				false)
-		]
-		+ SHorizontalBox::Slot().AutoWidth()
-		[
-			MakeTopPillBtn(
-				FText::FromString(TEXT("H \u00B7 HUD")),
-				FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleHudClicked),
-				false)
+				244.0f, &FlatBtnStyle, FOnClicked::CreateSP(this, &STalonTargetTrackingPanel::OnToggleToolsClicked))
 		];
 
 	ChildSlot
 	[
 		SNew(SOverlay)
-		+ SOverlay::Slot()
-		.HAlign(HAlign_Center)
-		.VAlign(VAlign_Top)
-		.Padding(FMargin(0.0f, 16.0f, 0.0f, 0.0f))
-		[
-			TopCenterBar
-		]
-		+ SOverlay::Slot()
-		.HAlign(HAlign_Left)
-		.VAlign(VAlign_Top)
-		.Padding(FMargin(18.0f, 18.0f, 0.0f, 0.0f))
-		[
-			LeftTelemetryCard
-		]
-		+ SOverlay::Slot()
-		.HAlign(HAlign_Right)
-		.VAlign(VAlign_Top)
-		.Padding(FMargin(0.0f, 18.0f, 18.0f, 0.0f))
-		[
-			RightControlsDrawer
-		]
+		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(14, 12, 0, 0)[ StatusPill ]
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0, 12, 0, 0)[ TopCenterBar ]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 48, 14, 0)[ ToolsDrawer ]
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 12)[ BottomStrip ]
 	];
+}
+
+// ============================================================================
+// Bindings
+// ============================================================================
+
+FText STalonTargetTrackingPanel::GetStatusPillText() const
+{
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return FText::FromString(TEXT("TRACKING"));
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	if (S.bLockAchieved) return FText::FromString(TEXT("TRACKING \u00B7 LOCKED"));
+	if (S.bLockConditionMet) return FText::FromString(TEXT("TRACKING \u00B7 LOCKING"));
+	return M->IsScenarioRunning() ? FText::FromString(TEXT("TRACKING \u00B7 LIVE")) : FText::FromString(TEXT("TRACKING \u00B7 STANDBY"));
+}
+
+FSlateColor STalonTargetTrackingPanel::GetStatusPillColor() const
+{
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return TalonOsdStyle::TextMuted;
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	if (S.bLockAchieved) return TalonOsdStyle::Green;
+	if (S.bLockConditionMet) return TalonOsdStyle::LockRed;
+	return M->IsScenarioRunning() ? TalonOsdStyle::Cyan : TalonOsdStyle::Amber;
+}
+
+FText STalonTargetTrackingPanel::GetScenarioNameTag() const
+{
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return FText::GetEmpty();
+	const FString& Name = M->GetLatestSample().RoutePresetName;
+	return FText::FromString(Name.IsEmpty() ? TEXT("BENCH") : Name.ToUpper());
 }
 
 FText STalonTargetTrackingPanel::GetTopCameraPillText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("C \u00B7 IMX477 NOSE"));
-	switch (Mgr->GetCameraMode())
+	if (const ATalonTargetTrackingManager* M = Manager.Get())
 	{
-	case ETalonTrackingCameraMode::ChaseCam:    return FText::FromString(TEXT("C \u00B7 CHASE CAM"));
-	case ETalonTrackingCameraMode::AirToAirCam: return FText::FromString(TEXT("C \u00B7 AIR-TO-AIR"));
-	default:                                    return FText::FromString(TEXT("C \u00B7 IMX477 NOSE"));
+		switch (M->GetCameraMode())
+		{
+		case ETalonTrackingCameraMode::NoseIMX477:  return FText::FromString(TEXT("C \u00B7 IMX477"));
+		case ETalonTrackingCameraMode::ChaseCam:    return FText::FromString(TEXT("C \u00B7 CHASE"));
+		case ETalonTrackingCameraMode::AirToAirCam: return FText::FromString(TEXT("C \u00B7 AIR-TO-AIR"));
+		}
 	}
+	return FText::FromString(TEXT("C \u00B7 CAM"));
 }
 
 FText STalonTargetTrackingPanel::GetTopPlayPillText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsScenarioRunning())
-		? FText::FromString(TEXT("SPACE \u00B7 PAUSE"))
-		: FText::FromString(TEXT("SPACE \u00B7 START"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->IsScenarioRunning()) ? TEXT("SPACE \u00B7 PAUSE") : TEXT("SPACE \u00B7 PLAY"));
 }
 
-FText STalonTargetTrackingPanel::GetTopTargetOverlayPillText() const
+FSlateColor STalonTargetTrackingPanel::GetToolsPillBgColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->bShowViewportReticle)
-		? FText::FromString(TEXT("T \u00B7 TARGET BOX: ON"))
-		: FText::FromString(TEXT("T \u00B7 TARGET BOX: OFF"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsToolsDrawerVisible()) ? TalonOsdStyle::BtnActive : TalonOsdStyle::BarBg;
 }
 
-FText STalonTargetTrackingPanel::GetScenarioHeaderText() const
+FSlateColor STalonTargetTrackingPanel::GetToolsPillTextColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("TARGET TRACKING"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	return FText::FromString(FString::Printf(TEXT("%s  \u00B7  T+%.1fs"),
-		*S.RoutePresetName.ToUpper(), S.SimTimeSec));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsToolsDrawerVisible()) ? TalonOsdStyle::TextPrimary : TalonOsdStyle::TextMuted;
 }
 
-FText STalonTargetTrackingPanel::GetScenarioStateText() const
+EVisibility STalonTargetTrackingPanel::GetToolsDrawerVisibility() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("OFFLINE"));
-	return Mgr->IsScenarioRunning() ? FText::FromString(TEXT("LIVE")) : FText::FromString(TEXT("PAUSED"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsToolsDrawerVisible()) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
 }
 
-FSlateColor STalonTargetTrackingPanel::GetScenarioStateColor() const
+FText STalonTargetTrackingPanel::GetIasText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsScenarioRunning())
-		? FSlateColor(TalonTrackColors::AccentGreen)
-		: FSlateColor(TalonTrackColors::TextSubtle);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("%.0f km/h"), M->GetLatestSample().MainSpeedMps * 3.6f)) : FText::FromString(TEXT("--"));
 }
 
-FText STalonTargetTrackingPanel::GetMainSpeedText() const
+FText STalonTargetTrackingPanel::GetAltText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	return FText::FromString(FString::Printf(TEXT("%.1f m/s  (%.0f km/h)"), S.MainSpeedMps, S.MainSpeedMps * 3.6f));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("%.0f m"), M->GetLatestSample().MainPosNedM.Z)) : FText::FromString(TEXT("--"));
 }
 
-FText STalonTargetTrackingPanel::GetMainStateSubText() const
+FText STalonTargetTrackingPanel::GetDistText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	const TCHAR* LinkStr = S.bJsbsimConnected ? TEXT("JSBSim LIVE") : TEXT("Standby Rail");
-	return FText::FromString(FString::Printf(TEXT("Alt: %.1f m  |  Hdg: %.0f\u00B0  |  %s"),
-		S.MainPosNedM.Z, FMath::Fmod(S.MainRotDeg.Yaw + 360.0, 360.0), LinkStr));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("%.1f m"), M->GetLatestSample().Distance3DM)) : FText::FromString(TEXT("--"));
 }
 
-FText STalonTargetTrackingPanel::GetVisibilityBadgeText() const
+FSlateColor STalonTargetTrackingPanel::GetDistColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (S.bLockAchieved) return FText::FromString(TEXT("ORACLE LOCKED"));
-	if (S.bLockConditionMet) return FText::FromString(TEXT("ORACLE LOCKING"));
-	if (S.bInHitZoneAV) return FText::FromString(TEXT("IN AV"));
-	if (S.bInFov) return FText::FromString(TEXT("IN FOV"));
-	if (S.bPartiallyInFov) return FText::FromString(TEXT("PARTIAL"));
-	if (!S.bInFrontOfCamera) return FText::FromString(TEXT("LOST (BEHIND)"));
-	return FText::FromString(TEXT("OUT OF FRAME"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return TalonOsdStyle::TextPrimary;
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	if (S.bSafetySeparationActive) return TalonOsdStyle::AlertRed;
+	return S.bInHitZoneAV ? TalonOsdStyle::Green : (S.bInFov ? TalonOsdStyle::Cyan : TalonOsdStyle::Amber);
 }
 
-FSlateColor STalonTargetTrackingPanel::GetVisibilityBadgeColor() const
+FText STalonTargetTrackingPanel::GetSizeText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FSlateColor(TalonTrackColors::TextSubtle);
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (S.bLockAchieved || S.bInHitZoneAV) return FSlateColor(TalonTrackColors::AccentGreen);
-	if (S.bLockConditionMet) return FSlateColor(TalonTrackColors::AccentRedLock);
-	if (S.bInFov) return FSlateColor(TalonTrackColors::AccentCyanMain);
-	if (S.bPartiallyInFov) return FSlateColor(TalonTrackColors::AccentOrangeSoft);
-	return FSlateColor(TalonTrackColors::AccentRivalRed);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("%.1f%%"), M->GetLatestSample().BBoxMaxPct)) : FText::FromString(TEXT("--"));
 }
 
-FText STalonTargetTrackingPanel::GetDistance3DText() const
+FSlateColor STalonTargetTrackingPanel::GetSizeColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	return FText::FromString(FString::Printf(TEXT("%.1f m"), Mgr->GetLatestSample().Distance3DM));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return TalonOsdStyle::TextPrimary;
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	return S.bMeetsSize6Pct ? TalonOsdStyle::Green : (S.bMeetsSize5Pct ? TalonOsdStyle::Amber : TalonOsdStyle::TextMuted);
 }
 
-FText STalonTargetTrackingPanel::GetDistanceHVText() const
+FText STalonTargetTrackingPanel::GetLockText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	return FText::FromString(FString::Printf(TEXT("H: %.1fm | V: %+.1fm"), S.HorizontalDistanceM, S.VerticalDistanceM));
-}
-
-FText STalonTargetTrackingPanel::GetTargetSizeText() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (!S.bPartiallyInFov) return FText::FromString(TEXT("--"));
-	return FText::FromString(FString::Printf(TEXT("%.0fx%.0f px"), S.BBoxSizePx4K.X, S.BBoxSizePx4K.Y));
-}
-
-FText STalonTargetTrackingPanel::GetTargetSizeSubText() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (!S.bPartiallyInFov) return FText::FromString(TEXT("Occ: 0.0%"));
-	return FText::FromString(FString::Printf(TEXT("GT span %.1f%% | area %.2f%%"), S.BBoxMaxPct, S.BBoxAreaPct));
-}
-
-FSlateColor STalonTargetTrackingPanel::GetTargetSizeColor() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FSlateColor(TalonTrackColors::TextSubtle);
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (S.bMeetsSize6Pct) return FSlateColor(TalonTrackColors::AccentGreen);
-	if (S.bMeetsSize5Pct) return FSlateColor(TalonTrackColors::AccentOrangeSoft);
-	return FSlateColor(TalonTrackColors::TextPrimary);
-}
-
-FText STalonTargetTrackingPanel::GetLockDurationText() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("0.0 / 4.0 s"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	return FText::FromString(FString::Printf(TEXT("%.1f / %.1f s"), S.ContinuousLockSec, S.RequiredLockSec));
-}
-
-FText STalonTargetTrackingPanel::GetLockSubText() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	return FText::FromString(FString::Printf(TEXT("Locks: %d | Spd %.0fm/s"),
-		Mgr->GetCompletedLockCount(), S.TargetSpeedMps));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return FText::FromString(TEXT("0.0/4s"));
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	return FText::FromString(FString::Printf(TEXT("%.1f/%.0fs (%d)"), S.ContinuousLockSec, S.RequiredLockSec, M->GetCompletedLockCount()));
 }
 
 FSlateColor STalonTargetTrackingPanel::GetLockColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FSlateColor(TalonTrackColors::TextSubtle);
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (S.bLockAchieved) return FSlateColor(TalonTrackColors::AccentGreen);
-	if (S.bLockConditionMet) return FSlateColor(TalonTrackColors::AccentOrangeSoft);
-	return FSlateColor(TalonTrackColors::TextPrimary);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return TalonOsdStyle::TextPrimary;
+	const FTalonTargetGroundTruthSample S = M->GetLatestSample();
+	if (S.bLockAchieved) return TalonOsdStyle::Green;
+	if (S.bLockConditionMet) return TalonOsdStyle::LockRed;
+	return TalonOsdStyle::TextPrimary;
 }
 
-FText STalonTargetTrackingPanel::GetPixelCoordsText() const
+FText STalonTargetTrackingPanel::GetSimTimeText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (!S.bInFrontOfCamera || !S.bPartiallyInFov)
-	{
-		return FText::FromString(TEXT("--, --"));
-	}
-	return FText::FromString(FString::Printf(TEXT("%.0f, %.0f"), S.PixelDistorted4K.X, S.PixelDistorted4K.Y));
-}
-
-FText STalonTargetTrackingPanel::GetPixelCoordsSubText() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (!S.bInFrontOfCamera)
-	{
-		return FText::FromString(TEXT("Behind sensor"));
-	}
-	return FText::FromString(FString::Printf(TEXT("UV (%.2f, %.2f) | Az %+.0f\u00B0"),
-		S.DistortedUv.X, S.DistortedUv.Y, S.AzimuthDeg));
-}
-
-FSlateColor STalonTargetTrackingPanel::GetPixelCoordsColor() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FSlateColor(TalonTrackColors::TextSubtle);
-	const FTalonTargetGroundTruthSample S = Mgr->GetLatestSample();
-	if (S.bInFov) return FSlateColor(TalonTrackColors::AccentGreen);
-	if (S.bPartiallyInFov) return FSlateColor(TalonTrackColors::AccentOrangeSoft);
-	return FSlateColor(TalonTrackColors::TextSubtle);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("T+%.1fs"), M->GetScenarioSimTimeSec())) : FText::FromString(TEXT("T+0.0s"));
 }
 
 FText STalonTargetTrackingPanel::GetScenarioToggleLabel() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsScenarioRunning())
-		? FText::FromString(TEXT("Pause Sim"))
-		: FText::FromString(TEXT("Start Sim"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->IsScenarioRunning()) ? TEXT("Pause Sim") : TEXT("Start Sim"));
 }
 
 FSlateColor STalonTargetTrackingPanel::GetScenarioButtonColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsScenarioRunning())
-		? FSlateColor(TalonTrackColors::BtnActive)
-		: FSlateColor(TalonTrackColors::BtnGreen);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsScenarioRunning()) ? TalonOsdStyle::BtnIdle : TalonOsdStyle::BtnGreen;
 }
 
 FText STalonTargetTrackingPanel::GetRivalToggleLabel() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsRivalMoving())
-		? FText::FromString(TEXT("Pause Rival"))
-		: FText::FromString(TEXT("Resume Rival"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->IsRivalMoving()) ? TEXT("Pause Rival") : TEXT("Resume Rival"));
 }
 
 FSlateColor STalonTargetTrackingPanel::GetRouteButtonColor(ETalonTargetRoutePreset Preset) const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->GetRivalRoutePreset() == Preset)
-		? FSlateColor(TalonTrackColors::BtnActive)
-		: FSlateColor(TalonTrackColors::BtnGlass);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->GetRivalRoutePreset() == Preset) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetSpeedLabelText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	const float Spd = Mgr ? Mgr->GetRivalSpeedMps() : 16.0f;
-	return FText::FromString(FString::Printf(TEXT("Rival Speed (m/s): %.0f m/s (%.0f km/h)"), Spd, Spd * 3.6f));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("RIVAL SPEED (%.0f m/s)"), M->GetRivalSpeedMps())) : FText::FromString(TEXT("RIVAL SPEED"));
 }
 
 FSlateColor STalonTargetTrackingPanel::GetSpeedPresetButtonColor(float TargetSpeedMps) const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	const float Spd = Mgr ? Mgr->GetRivalSpeedMps() : 9.0f;
-	return (FMath::Abs(Spd - TargetSpeedMps) < 1.3f)
-		? FSlateColor(TalonTrackColors::BtnActive)
-		: FSlateColor(TalonTrackColors::BtnGlass);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && FMath::IsNearlyEqual(M->GetRivalSpeedMps(), TargetSpeedMps, 0.5f)) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetAltOffsetLabelText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	const float Off = Mgr ? Mgr->GetRivalAltitudeOffsetM() : 0.0f;
-	return FText::FromString(FString::Printf(TEXT("Rival Altitude Offset: %+.0f m"), Off));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return M ? FText::FromString(FString::Printf(TEXT("ALT OFFSET (%+.0fm)"), M->GetRivalAltitudeOffsetM())) : FText::FromString(TEXT("ALT OFFSET"));
 }
 
 FSlateColor STalonTargetTrackingPanel::GetAltPresetButtonColor(float TargetOffsetM) const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	const float Off = Mgr ? Mgr->GetRivalAltitudeOffsetM() : 0.0f;
-	return (FMath::Abs(Off - TargetOffsetM) < 1.0f)
-		? FSlateColor(TalonTrackColors::BtnActive)
-		: FSlateColor(TalonTrackColors::BtnGlass);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && FMath::IsNearlyEqual(M->GetRivalAltitudeOffsetM(), TargetOffsetM, 0.5f)) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetReticleLabel() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->bShowViewportReticle)
-		? FText::FromString(TEXT("Box [T]: ON"))
-		: FText::FromString(TEXT("Box [T]: OFF"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->bShowViewportReticle) ? TEXT("Reticle: ON") : TEXT("Reticle: OFF"));
+}
+
+FSlateColor STalonTargetTrackingPanel::GetReticleBtnColor() const
+{
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->bShowViewportReticle) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetTrailsLabel() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsFlightTrailsEnabled())
-		? FText::FromString(TEXT("Trails: ON"))
-		: FText::FromString(TEXT("Trails: OFF"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->IsFlightTrailsEnabled()) ? TEXT("Trails: ON") : TEXT("Trails: OFF"));
+}
+
+FSlateColor STalonTargetTrackingPanel::GetTrailsBtnColor() const
+{
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsFlightTrailsEnabled()) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetAutoReengageLabel() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return (Mgr && Mgr->IsAutoReengageEnabled())
-		? FText::FromString(TEXT("Re-engage: ON"))
-		: FText::FromString(TEXT("Re-engage: OFF"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return FText::FromString((M && M->IsAutoReengageEnabled()) ? TEXT("Re-align: ON") : TEXT("Re-align: OFF"));
 }
 
-FText STalonTargetTrackingPanel::GetRightTimeAndLogText() const
+FSlateColor STalonTargetTrackingPanel::GetAutoReengageBtnColor() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (!Mgr) return FText::FromString(TEXT("--"));
-	if (Mgr->IsLoggingActive())
-	{
-		return FText::FromString(FString::Printf(TEXT("T+%.1fs  \u00B7  AUTO-REC (%d rows, %d ev)"),
-			Mgr->GetScenarioSimTimeSec(), Mgr->GetLoggedSampleCount(), Mgr->GetLoggedEventCount()));
-	}
-	if (Mgr->GetLoggedSampleCount() > 0)
-	{
-		return FText::FromString(FString::Printf(TEXT("T+%.1fs  \u00B7  SAVED (%d rows)"),
-			Mgr->GetScenarioSimTimeSec(), Mgr->GetLoggedSampleCount()));
-	}
-	return FText::FromString(FString::Printf(TEXT("T+%.1fs  \u00B7  AUTO-LOG READY"), Mgr->GetScenarioSimTimeSec()));
-}
-
-FSlateColor STalonTargetTrackingPanel::GetRightLogColor() const
-{
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	if (Mgr && Mgr->IsLoggingActive())
-	{
-		return FSlateColor(TalonTrackColors::AccentGreen);
-	}
-	return FSlateColor(TalonTrackColors::TextMuted);
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	return (M && M->IsAutoReengageEnabled()) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonTargetTrackingPanel::GetFooterStatusText() const
 {
-	const ATalonTargetTrackingManager* Mgr = Manager.Get();
-	return Mgr ? FText::FromString(Mgr->GetLastStatusMessage()) : FText::FromString(TEXT("Ready"));
+	const ATalonTargetTrackingManager* M = Manager.Get();
+	if (!M) return FText::GetEmpty();
+	return FText::FromString(FString::Printf(TEXT("Samples: %d \u00B7 %s"), M->GetLoggedSampleCount(), *M->GetLastStatusMessage()));
 }
 
-FReply STalonTargetTrackingPanel::OnToggleScenarioClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleScenarioRunning();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnResetScenarioClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ResetScenario();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleRivalClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get())
-	{
-		if (Mgr->IsRivalMoving()) Mgr->StopRival();
-		else Mgr->StartRival();
-	}
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnResetRivalClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ResetRivalToStart();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnSelectRouteClicked(ETalonTargetRoutePreset Preset)
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->SetRivalRoutePreset(Preset);
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnSelectSpeedPresetClicked(float TargetSpeedMps)
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get())
-	{
-		Mgr->SetRivalSpeedMps(TargetSpeedMps);
-	}
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnSelectAltPresetClicked(float TargetOffsetM)
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get())
-	{
-		Mgr->SetRivalAltitudeOffsetM(TargetOffsetM);
-	}
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnCapture4KRawClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->CaptureFullResRawSnapshot();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleReticleClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleViewportReticle();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleTrailsClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleFlightTrails();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleAutoReengageClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleAutoReengage();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleCameraClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleCameraView();
-	return FReply::Handled();
-}
-
-FReply STalonTargetTrackingPanel::OnToggleHudClicked()
-{
-	if (ATalonTargetTrackingManager* Mgr = Manager.Get()) Mgr->ToggleHudVisibility();
-	return FReply::Handled();
-}
+FReply STalonTargetTrackingPanel::OnToggleScenarioClicked() { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleScenarioRunning(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnResetScenarioClicked()  { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ResetScenario(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleRivalClicked()    { if (ATalonTargetTrackingManager* M = Manager.Get()) { if (M->IsRivalMoving()) M->StopRival(); else M->StartRival(); } return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnResetRivalClicked()     { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ResetRivalToStart(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnSelectRouteClicked(ETalonTargetRoutePreset Preset) { if (ATalonTargetTrackingManager* M = Manager.Get()) M->SetRivalRoutePreset(Preset); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnSelectSpeedPresetClicked(float TargetSpeedMps) { if (ATalonTargetTrackingManager* M = Manager.Get()) M->SetRivalSpeedMps(TargetSpeedMps); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnSelectAltPresetClicked(float TargetOffsetM) { if (ATalonTargetTrackingManager* M = Manager.Get()) M->SetRivalAltitudeOffsetM(TargetOffsetM); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnCapture4KRawClicked()   { if (ATalonTargetTrackingManager* M = Manager.Get()) M->CaptureFullResRawSnapshot(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleReticleClicked()  { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleViewportReticle(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleTrailsClicked()   { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleFlightTrails(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleAutoReengageClicked() { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleAutoReengage(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleCameraClicked()   { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleCameraView(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleToolsClicked()    { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleToolsDrawer(); return FReply::Handled(); }
+FReply STalonTargetTrackingPanel::OnToggleHudClicked()      { if (ATalonTargetTrackingManager* M = Manager.Get()) M->ToggleHudVisibility(); return FReply::Handled(); }

@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "session_id": "lockon_dual_rival_swap_oracle_baseline_seed42_20261221_235712",
+  "map_name": "L_LockOnTest",
+  "created_utc": "2026-12-21T20:57:13.054794+00:00",
+  "scenario": "dual_rival_swap",
+  "detector_mode": "oracle_baseline",
+  "detector_source": "oracle_baseline",
+  "headless": true,
+  "rivals_active": 2,
+  "wind_mps": 2.0,
+  "seed": 42,
+  "duration_sec": 75.0,
+  "submit_min_size_pct": 6.0,
+  "fidelity_note": "Ownship and rivals run 200 Hz JSBSim 6-DoF (talon1400.xml, provisional aero/inertia assumptions). Live visual detector receives image pixels only; 1 Hz server telemetry is used only for SEARCH/intercept. Judge verification compares Detector AH against Ground-Truth HH under 2026 Sartname 6.1.1. Lock packets are formed locally by the simulation; packet_delay_ms is local scheduling overrun, not an external judge/server round-trip measurement.",
+  "metrics": {
+    "total_mission_ticks": 1875,
+    "detection_rate_pct": 68.05,
+    "mean_abs_ex": 0.2179,
+    "mean_abs_ey": 0.1128,
+    "mean_coverage_pct": 100.0,
+    "mean_iou": 1.0,
+    "mean_detector_latency_ms": 0.1,
+    "max_nz_g": 1.466,
+    "min_nz_g": 0.855,
+    "locks_submitted": 2,
+    "judge_valid_autonomous_locks": 2,
+    "judge_valid_manual_locks": 0,
+    "judge_false_lock_penalties": 0,
+    "judge_max_continuous_valid_sec": 7.2,
+    "competition_score_pts": 1000
+  },
+  "packets": [
+    {
+      "packet_id": 1,
+      "target_id": "rival_1",
+      "detector_source": "oracle_baseline",
+      "control_mode": "AUTONOMOUS",
+      "lock_start_sim_s": 6.76,
+      "lock_end_sim_s": 10.72,
+      "lock_duration_s": 4.000000000000003,
+      "server_start_clock": "20:57:19.366",
+      "server_end_clock": "20:57:23.326",
+      "packet_delay_ms": 0.0,
+      "ah_box_uv": [
+        0.4237270870548021,
+        0.5213379314888469,
+        0.5013393467454967,
+        0.5596100253023826
+      ],
+      "packet_delay_source": "local_simulation_scheduling_estimate",
+      "judge_verdict": "VALID_AUTONOMOUS_LOCK",
+      "judge_points": 500
+    },
+    {
+      "packet_id": 2,
+      "target_id": "rival_2",
+      "detector_source": "oracle_baseline",
+      "control_mode": "AUTONOMOUS",
+      "lock_start_sim_s": 45.6,
+      "lock_end_sim_s": 49.56,
+      "lock_duration_s": 4.000000000000003,
+      "server_start_clock": "20:57:58.206",
+      "server_end_clock": "20:58:02.166",
+      "packet_delay_ms": 0.0,
+      "ah_box_uv": [
+        0.48752779205420005,
+        0.4460109467679704,
+        0.5617927419076246,
+        0.48007645210453936
+      ],
+      "packet_delay_source": "local_simulation_scheduling_estimate",
+      "judge_verdict": "VALID_AUTONOMOUS_LOCK",
+      "judge_points": 500
+    }
+  ],
+  "video_mp4": ""
+}

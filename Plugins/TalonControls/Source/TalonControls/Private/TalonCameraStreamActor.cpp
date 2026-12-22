@@ -47,13 +47,26 @@ namespace
 		{
 			return;
 		}
-		// Keep PostProcessing / Tonemapper / EyeAdaptation enabled for IMX477 lens distortion & daylight balance,
-		// while disabling expensive secondary-pass features that inflate GPU time on SceneCapture2D.
-		Cap->bAlwaysPersistRenderingState = false;
+		// Keep EyeAdaptation / rendering state persistent so SceneCapture2D matches the bright
+		// natural daylight PIE viewport instead of resetting to dark underexposed navy skies!
+		Cap->bAlwaysPersistRenderingState = true;
 		Cap->ShowFlags.SetTemporalAA(false);
 		Cap->ShowFlags.SetMotionBlur(false);
 		Cap->ShowFlags.SetBloom(false);
 		Cap->ShowFlags.SetLensFlares(false);
+		Cap->PostProcessBlendWeight = 1.0f;
+		Cap->PostProcessSettings.bOverride_VignetteIntensity = true;
+		Cap->PostProcessSettings.VignetteIntensity = 0.0f;
+		Cap->PostProcessSettings.bOverride_MotionBlurAmount = true;
+		Cap->PostProcessSettings.MotionBlurAmount = 0.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureMethod = true;
+		Cap->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Basic;
+		Cap->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+		Cap->PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+		Cap->PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureBias = true;
+		Cap->PostProcessSettings.AutoExposureBias = 1.85f;
 
 		static const TCHAR* OptionalDisableFlags[] = {
 			TEXT("AmbientOcclusion"),

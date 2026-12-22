@@ -208,14 +208,17 @@ public:
 	int32 FrameSaveEveryNSamples = 5;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Logging")
-	bool bAutoStartScenarioOnBeginPlay = false;
+	bool bAutoStartScenarioOnBeginPlay = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Logging")
 	FString OutputBaseDirRelative = TEXT("Saved/TargetTrackingLogs");
 
-	// UI configuration (starts clean: HUD hidden via H, independent target box & orange AV frame active via T)
+	// UI configuration (clean broadcast OSD ON by default; Tools drawer collapsed until TAB)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI")
-	bool bShowHud = false;
+	bool bShowHud = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI")
+	bool bShowToolsDrawer = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI")
 	bool bShowDebugPanel = true;
@@ -270,6 +273,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void SetCameraMode(ETalonTrackingCameraMode NewMode);
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void ToggleDebugPanel();
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void ToggleHudVisibility();
+	UFUNCTION(BlueprintCallable, Category="Talon|UI") void ToggleToolsDrawer();
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void ToggleViewportReticle();
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void SetShowViewportReticle(bool bShow);
 	UFUNCTION(BlueprintCallable, Category="Talon|UI") void ToggleFlightTrails();
@@ -296,7 +300,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsFlightTrailsEnabled() const { return bShowFlightTrails; }
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsAutoReengageEnabled() const { return bAutoReengageAirborne; }
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsHudVisible() const { return bShowHud; }
-	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsControlsDrawerOpen() const { return bShowDebugPanel; }
+	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsToolsDrawerVisible() const { return bShowToolsDrawer; }
+	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") bool IsControlsDrawerOpen() const { return bShowToolsDrawer; }
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") double GetScenarioSimTimeSec() const { return ScenarioSimTimeSec; }
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") int32 GetLoggedSampleCount() const { return LoggedSamples.Num(); }
 	UFUNCTION(BlueprintPure, Category="Talon|TargetTracking") int32 GetLoggedEventCount() const { return LoggedEvents.Num(); }

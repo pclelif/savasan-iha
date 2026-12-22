@@ -122,12 +122,16 @@ public:
 
 	// UI Toggles
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowHud = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowToolsDrawer = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowMiniMap = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowFlightTrails = true;
 
 	// Interactive API
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ToggleCameraView();
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void SetCameraMode(ETalonHssCameraMode NewMode);
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ToggleHudVisibility();
+	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ToggleToolsDrawer();
+	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ToggleMiniMap();
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ToggleFlightTrails();
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void TogglePauseFlight();
 	UFUNCTION(BlueprintCallable, Category="Talon|HSS") void ResetMission();
@@ -137,6 +141,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") ETalonHssCameraMode GetCameraMode() const { return ActiveCameraMode; }
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") ETalonHssScenarioPreset GetScenarioPreset() const { return ActivePreset; }
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") bool IsFlightMoving() const { return bBuiltinMoving; }
+	UFUNCTION(BlueprintPure, Category="Talon|HSS") bool IsToolsDrawerVisible() const { return bShowToolsDrawer; }
+	UFUNCTION(BlueprintPure, Category="Talon|HSS") bool IsMiniMapVisible() const { return bShowMiniMap; }
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") bool IsFlightTrailsVisible() const { return bShowFlightTrails; }
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") bool IsLiveJsbsimProcessRunning() const;
 	UFUNCTION(BlueprintPure, Category="Talon|HSS") FTalonHssSnapshot GetLatestSnapshot() const { return LatestSnapshot; }

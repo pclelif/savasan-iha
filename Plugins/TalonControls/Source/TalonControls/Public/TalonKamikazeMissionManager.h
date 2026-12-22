@@ -143,8 +143,9 @@ public:
 
 	// UI & Visual Toggles
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowHud = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowToolsDrawer = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowReticleOverlay = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowGroundTruthCompare = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowGroundTruthCompare = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowFlightTrails = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShow45DegWalls = true;
 
@@ -152,6 +153,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleCameraView();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void SetCameraMode(ETalonKamikazeCameraMode NewMode);
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleHudVisibility();
+	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleToolsDrawer();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleReticleOverlay();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleGroundTruthCompare();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleFlightTrails();
@@ -165,6 +167,7 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") ETalonKamikazeCameraMode GetCameraMode() const { return ActiveCameraMode; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") ETalonKamikazeScenarioPreset GetScenarioPreset() const { return ActivePreset; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsPreviewMoving() const { return bPreviewMoving; }
+	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsToolsDrawerVisible() const { return bShowToolsDrawer; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsLiveJsbsimProcessRunning() const;
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") FTalonKamikazeSnapshot GetLatestSnapshot() const { return LatestSnapshot; }
 	const TArray<FVector>& GetTrailNedPtsM() const { return TrailNedPtsM; }

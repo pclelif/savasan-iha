@@ -54,6 +54,9 @@ void ATalonKamikazeMissionManager::BeginPlay()
 	LastNetRxWorldTime = -100.0;
 	ActiveCameraMode = ETalonKamikazeCameraMode::NoseIMX477;
 	ActivePreset = ETalonKamikazeScenarioPreset::StandardDive;
+	bShowHud = true;
+	bShowToolsDrawer = false;
+	bShowGroundTruthCompare = false;
 	bPreviewMoving = true;
 	PreviewTimeSec = 0.0;
 	TrailPtsCm.Reset();
@@ -93,9 +96,20 @@ void ATalonKamikazeMissionManager::BeginPlay()
 		bSavedCaptureOnMovement = Cap->bCaptureOnMovement;
 		Cap->bCaptureEveryFrame = false;
 		Cap->bCaptureOnMovement = false;
+		Cap->bAlwaysPersistRenderingState = true;
 		Cap->FOVAngle = 76.0f;
-		Cap->PostProcessBlendWeight = 0.0f;
+		Cap->PostProcessBlendWeight = 1.0f;
 		Cap->PostProcessSettings.WeightedBlendables.Array.Reset();
+		Cap->PostProcessSettings.bOverride_VignetteIntensity = true;
+		Cap->PostProcessSettings.VignetteIntensity = 0.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureMethod = true;
+		Cap->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Basic;
+		Cap->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+		Cap->PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+		Cap->PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
+		Cap->PostProcessSettings.bOverride_AutoExposureBias = true;
+		Cap->PostProcessSettings.AutoExposureBias = 1.55f;
 		Cap->ShowFlags.SetTemporalAA(false);
 		Cap->ShowFlags.SetMotionBlur(false);
 		Cap->ShowFlags.SetBloom(false);
@@ -316,6 +330,7 @@ void ATalonKamikazeMissionManager::EnsureInputBound()
 		InputComponent->KeyBindings.Add(MoveTemp(Binding));
 	};
 
+	BindKey(EKeys::Tab, &ATalonKamikazeMissionManager::ToggleToolsDrawer);
 	BindKey(EKeys::T, &ATalonKamikazeMissionManager::ToggleReticleOverlay);
 	BindKey(EKeys::G, &ATalonKamikazeMissionManager::ToggleGroundTruthCompare);
 	BindKey(EKeys::W, &ATalonKamikazeMissionManager::Toggle45DegWalls);
@@ -843,6 +858,7 @@ void ATalonKamikazeMissionManager::ToggleCameraView()
 }
 
 void ATalonKamikazeMissionManager::ToggleHudVisibility()      { bShowHud = !bShowHud; UpdateUiWidgets(); }
+void ATalonKamikazeMissionManager::ToggleToolsDrawer()        { bShowToolsDrawer = !bShowToolsDrawer; UpdateUiWidgets(); }
 void ATalonKamikazeMissionManager::ToggleReticleOverlay()     { bShowReticleOverlay = !bShowReticleOverlay; }
 void ATalonKamikazeMissionManager::ToggleGroundTruthCompare() { bShowGroundTruthCompare = !bShowGroundTruthCompare; }
 void ATalonKamikazeMissionManager::ToggleFlightTrails()       { bShowFlightTrails = !bShowFlightTrails; }
@@ -881,14 +897,28 @@ void ATalonKamikazeMissionManager::SelectScenarioPreset(ETalonKamikazeScenarioPr
 
 bool ATalonKamikazeMissionManager::Capture4KRawAndQrLabel()
 {
+	ResolveDependencies();
 	UTextureRenderTarget2D* RT = FullResRenderTarget ? FullResRenderTarget.Get() : StreamRenderTarget.Get();
 	if (!RT) return false;
+
+	if (USceneCaptureComponent2D* Cap = NoseSceneCapture.Get())
+	{
+		UTextureRenderTarget2D* PrevRT = Cap->TextureTarget;
+		Cap->TextureTarget = RT;
+		Cap->CaptureScene();
+		FlushRenderingCommands();
+		Cap->CaptureScene();
+		FlushRenderingCommands();
+		Cap->TextureTarget = PrevRT ? PrevRT : StreamRenderTarget.Get();
+	}
 
 	FTextureRenderTargetResource* Res = RT->GameThread_GetRenderTargetResource();
 	if (!Res) return false;
 
 	TArray<FColor> Pixels;
-	if (!Res->ReadPixels(Pixels) || Pixels.Num() == 0) return false;
+	FReadSurfaceDataFlags Flags(RCM_UNorm, CubeFace_MAX);
+	Flags.SetLinearToGamma(!RT->SRGB && (RT->TargetGamma < 1.1f));
+	if (!Res->ReadPixels(Pixels, Flags) || Pixels.Num() == 0) return false;
 	for (FColor& C : Pixels) C.A = 255;
 
 	const int32 W = RT->SizeX;
@@ -991,11 +1021,11 @@ void ATalonKamikazeMissionManager::Tick(float DeltaSeconds)
 		{
 			Cap->FOVAngle = 76.0f;
 		}
-		if (Cap->PostProcessBlendWeight > 0.0f || Cap->PostProcessSettings.WeightedBlendables.Array.Num() > 0)
+		if (Cap->PostProcessSettings.WeightedBlendables.Array.Num() > 0)
 		{
-			Cap->PostProcessBlendWeight = 0.0f;
 			Cap->PostProcessSettings.WeightedBlendables.Array.Reset();
 		}
+		Cap->PostProcessBlendWeight = 1.0f;
 		Cap->bCaptureEveryFrame = false;
 		Cap->bCaptureOnMovement = false;
 	}

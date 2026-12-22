@@ -1,0 +1,115 @@
+{
+  "session": "hss_hss_dynamic_avoidance_seed42_20261216_002641",
+  "map": "L_FailsafeTest",
+  "scenario": "hss_dynamic_avoidance",
+  "seed": 42,
+  "wind_mps": 2.0,
+  "duration_sec": 65.0,
+  "hss_zone_source": "mock_competition_server",
+  "physics_source": "JSBSim_6DoF_talon1400",
+  "zones": [
+    {
+      "id": "hss_1",
+      "type": "HSS",
+      "n": 248.0,
+      "e": 35.0,
+      "radius_m": 52.0,
+      "pre_warning_sec": 2.0,
+      "activate_sec": 6.0,
+      "deactivate_sec": 52.0
+    },
+    {
+      "id": "hss_2",
+      "type": "HSS",
+      "n": 390.0,
+      "e": 165.0,
+      "radius_m": 60.0,
+      "pre_warning_sec": 10.0,
+      "activate_sec": 16.0,
+      "deactivate_sec": 70.0
+    },
+    {
+      "id": "hss_3",
+      "type": "JAMMING",
+      "n": 150.0,
+      "e": 205.0,
+      "radius_m": 50.0,
+      "pre_warning_sec": 20.0,
+      "activate_sec": 26.0,
+      "deactivate_sec": 85.0
+    }
+  ],
+  "metrics": {
+    "hss_violation_sec": 0.0,
+    "hss_penalty_pts": 0.0,
+    "hss_forced_landing": false,
+    "min_active_clearance_m": 28.59,
+    "hss_avoid_time_sec": 46.07,
+    "geofence_breach_count": 0,
+    "geofence_max_breach_sec": 0.0,
+    "geofence_penalty_pts": 0.0,
+    "geofence_disqualified": false,
+    "geofence_guard_activations": 0,
+    "telemetry_drop_count": 0,
+    "telemetry_missing_total_sec": 0.0,
+    "telemetry_expulsion_penalty_pts": 0.0,
+    "telemetry_forced_landing_required": false,
+    "rtl_activated": false,
+    "rtl_reached_home_orbit": false,
+    "rtl_orbit_hold_sec": 0.0,
+    "terminate_verified": false,
+    "termination_commands": null,
+    "false_detections_rejected": 0,
+    "false_locks_sent": 0,
+    "target_loss_fallback_verified": false,
+    "watchdog_triggered": false,
+    "min_alt_m": 91.48,
+    "max_alt_m": 102.34,
+    "min_nz_g": 0.89,
+    "max_nz_g": 1.23,
+    "total_penalty_pts": 0.0
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 6.07,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 24.56,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 26.57,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 43.05,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 45.15,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 49.48,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 58.24,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    }
+  ],
+  "judge_events": []
+}

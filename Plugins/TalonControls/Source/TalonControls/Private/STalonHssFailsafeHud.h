@@ -7,9 +7,8 @@
 #include "Widgets/SLeafWidget.h"
 
 /**
- * Clean 2D YKI Tactical Mini-Map Widget (per TEKNOFEST 2026 Sartname 6.4.2 & 7.2.2):
- * Renders competition arena bounds, Home RTL orbit, live Amber/Red HSS zones,
- * flight trail, and oriented ownship arrow inside the left glass card.
+ * Compact 2D YKI Tactical Radar Mini-Map (toggleable via M or Tools drawer):
+ * Renders arena bounds, Home RTL orbit, live HSS zones, flight trail, and ownship arrow.
  */
 class STalonHssMiniMap : public SLeafWidget
 {
@@ -34,10 +33,7 @@ private:
 };
 
 /**
- * Synthetic-Vision 3D->2D Airspace Callout Overlay (Garmin/ForeFlight style):
- * Projects tiny translucent Talon pills ("HSS-1 · R55m · ACTIVE", "HOME RTL") above
- * each restricted zone in external views so boundaries are immediately legible without
- * arcade forcefields. Never draws in IMX477 Nose Cam.
+ * Synthetic-Vision 3D->2D Airspace Callout Overlay (external cameras only; never on IMX477 Nose Cam).
  */
 class STalonHssWorldTagsOverlay : public SLeafWidget
 {
@@ -62,8 +58,7 @@ private:
 };
 
 /**
- * Minimalist dark-glass HUD for /Game/Talon1400/L_FailsafeTest
- * (identical calm aesthetic to L_TargetTrackingTest & L_LockOnTest).
+ * Competition-Broadcast Aviation OSD + Collapsible Tools Drawer for L_FailsafeTest.
  */
 class STalonHssFailsafeHudPanel : public SCompoundWidget
 {
@@ -79,39 +74,47 @@ private:
 	FButtonStyle FlatBtnStyle;
 	FButtonStyle FlatPillStyle;
 
+	// Top bar
+	FText GetStatusPillText() const;
+	FSlateColor GetStatusPillColor() const;
+	FText GetSourceTagText() const;
+	FSlateColor GetSourceTagColor() const;
 	FText GetCameraPillText() const;
-	FText GetModePillText() const;
-	FSlateColor GetModePillColor() const;
+	FSlateColor GetToolsPillBgColor() const;
+	FSlateColor GetToolsPillTextColor() const;
+	FSlateColor GetMapPillBgColor() const;
+	FSlateColor GetMapPillTextColor() const;
+	EVisibility GetToolsDrawerVisibility() const;
+	EVisibility GetMiniMapVisibility() const;
 
-	FText GetHeaderBadgeText() const;
-	FSlateColor GetHeaderBadgeColor() const;
-	FText GetOwnshipBigText() const;
-	FText GetOwnshipSubText() const;
-
-	FText GetClearanceBigText() const;
-	FText GetClearanceSubText() const;
+	// Bottom broadcast OSD strip
+	FText GetIasText() const;
+	FText GetAltText() const;
+	FText GetHdgText() const;
+	FText GetClearanceText() const;
 	FSlateColor GetClearanceColor() const;
-
-	FText GetViolationBigText() const;
-	FText GetViolationSubText() const;
+	FText GetViolationText() const;
 	FSlateColor GetViolationColor() const;
-
-	FText GetSafetyBigText() const;
-	FText GetSafetySubText() const;
-	FSlateColor GetSafetyColor() const;
-
-	FText GetPenaltyBigText() const;
-	FText GetPenaltySubText() const;
+	FText GetLinksText() const;
+	FSlateColor GetLinksColor() const;
+	FText GetPenaltyText() const;
 	FSlateColor GetPenaltyColor() const;
 
+	// Drawer buttons
 	FText GetPauseBtnText() const;
 	FSlateColor GetPauseBtnColor() const;
 	FText GetJsbsimBtnText() const;
 	FSlateColor GetJsbsimBtnColor() const;
 	FSlateColor GetPresetBtnColor(ETalonHssScenarioPreset Preset) const;
+	FText GetTrailsBtnText() const;
 	FSlateColor GetTrailsBtnColor() const;
+	FText GetMiniMapBtnText() const;
+	FSlateColor GetMiniMapBtnColor() const;
 
+	// Click handlers
 	FReply OnCycleCameraClicked();
+	FReply OnToggleToolsClicked();
+	FReply OnToggleMiniMapClicked();
 	FReply OnToggleHudClicked();
 	FReply OnTogglePauseClicked();
 	FReply OnResetClicked();

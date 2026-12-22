@@ -56,6 +56,48 @@ class CandidateBox:
     score: float = 0.0
 
 
+def parse_tile_grid(spec: str) -> Tuple[int, int]:
+    """Parse tiled search grid spec ('off', '2x2'/'4', '3x3'/'9', '4x3'/'12') -> (cols, rows)."""
+    s = (spec or "off").strip().lower()
+    if s in ("off", "none", "0", "1", "1x1"):
+        return (1, 1)
+    if s in ("2x2", "4"):
+        return (2, 2)
+    if s in ("3x3", "9"):
+        return (3, 3)
+    if s in ("4x3", "3x4", "12"):
+        return (4, 3) if s != "3x4" else (3, 4)
+    if "x" in s:
+        parts = s.split("x", 1)
+        try:
+            c = max(1, min(6, int(parts[0])))
+            r = max(1, min(6, int(parts[1])))
+            return (c, r)
+        except ValueError:
+            pass
+    return (3, 3)
+
+
+def build_tile_rois(cols: int, rows: int, overlap: float = 0.16) -> List[Tuple[float, float, float, float]]:
+    """Build overlapping normalized [u0, v0, u1, v1] tile ROIs covering [0..1] x [0..1]."""
+    if cols <= 1 and rows <= 1:
+        return [(0.0, 0.0, 1.0, 1.0)]
+    ov = max(0.0, min(0.45, overlap))
+    tile_w = 1.0 / (cols - (cols - 1) * ov)
+    tile_h = 1.0 / (rows - (rows - 1) * ov)
+    step_u = (1.0 - tile_w) / max(1, cols - 1) if cols > 1 else 0.0
+    step_v = (1.0 - tile_h) / max(1, rows - 1) if rows > 1 else 0.0
+    rois: List[Tuple[float, float, float, float]] = []
+    for r in range(rows):
+        v0 = max(0.0, min(1.0 - tile_h, r * step_v))
+        v1 = min(1.0, v0 + tile_h)
+        for c in range(cols):
+            u0 = max(0.0, min(1.0 - tile_w, c * step_u))
+            u1 = min(1.0, u0 + tile_w)
+            rois.append((u0, v0, u1, v1))
+    return rois
+
+
 @dataclass
 class DetectionResult:
     detected: bool
@@ -73,6 +115,11 @@ class DetectionResult:
     bbox_h_pct: float
     bbox_max_pct: float
     candidate_count: int
+    scan_mode: str = "FULL"
+    scan_grid: Tuple[int, int] = (1, 1)
+    scan_tile_idx: int = -1
+    scan_tile_count: int = 1
+    scan_tile_uv: Tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
 
 
 def _dilate_binary(mask: np.ndarray, radius: int = 2) -> np.ndarray:
@@ -192,6 +239,9 @@ class KtrClassicCvDetector:
         delta: float = 0.15,
         pred_k: float = 1.5,
         box_pad_uv: float = 0.008,
+        tile_grid: Tuple[int, int] = (3, 3),
+        tile_overlap: float = 0.16,
+        tiles_per_frame: int = 2,
     ):
         self.proc_w = proc_width
         self.proc_h = proc_height
@@ -201,6 +251,11 @@ class KtrClassicCvDetector:
         self.delta = delta
         self.pred_k = pred_k
         self.box_pad_uv = box_pad_uv
+        self.tile_grid = (max(1, int(tile_grid[0])), max(1, int(tile_grid[1])))
+        self.tile_overlap = float(tile_overlap)
+        self.tiles_per_frame = int(tiles_per_frame)
+        self._tile_rois = build_tile_rois(self.tile_grid[0], self.tile_grid[1], self.tile_overlap)
+        self._tile_cursor = 0
 
         self._prev_center: Optional[Tuple[float, float]] = None
         self._prev_target_id: Optional[str] = None
@@ -208,10 +263,20 @@ class KtrClassicCvDetector:
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)) if HAS_CV2 else None
         self.source_name = "ktr_cv_opencv" if HAS_CV2 else "ktr_cv_numpy"
 
+    def set_tile_grid(self, grid: Tuple[int, int], overlap: Optional[float] = None, tiles_per_frame: Optional[int] = None):
+        self.tile_grid = (max(1, int(grid[0])), max(1, int(grid[1])))
+        if overlap is not None:
+            self.tile_overlap = float(overlap)
+        if tiles_per_frame is not None:
+            self.tiles_per_frame = int(tiles_per_frame)
+        self._tile_rois = build_tile_rois(self.tile_grid[0], self.tile_grid[1], self.tile_overlap)
+        self._tile_cursor = 0
+
     def reset(self):
         self._prev_center = None
         self._prev_target_id = None
         self._streak_frames = 0
+        self._tile_cursor = 0
 
     def _preprocess_rgb(self, rgb_u8: np.ndarray) -> np.ndarray:
         """Resize to processing resolution, apply Gaussian blur & CLAHE/contrast enhancement."""
@@ -235,11 +300,24 @@ class KtrClassicCvDetector:
                 arr = np.clip((arr - lo) * (255.0 / (hi - lo)), 0.0, 255.0)
             return arr.astype(np.uint8)
 
-    def _segment_rivals(self, rgb_u8: np.ndarray, desired_target: str) -> List[CandidateBox]:
+    def _segment_rivals(
+        self,
+        rgb_u8: np.ndarray,
+        desired_target: str,
+        roi_uv: Tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
+        downsample: int = 2,
+        min_pixels: int = 10,
+        min_box_uv: float = 0.006,
+    ) -> List[CandidateBox]:
         """Segment Rival 1 (Crimson Red + Orange) and/or Rival 2 (Cobalt Blue + Signal Yellow)."""
-        # Downsample 2x (320x240) for fast real-time HSV & connected-component extraction
-        work = rgb_u8[::2, ::2, :]
+        work = rgb_u8[::downsample, ::downsample, :] if downsample > 1 else rgb_u8
         wh, ww = work.shape[:2]
+        if wh < 8 or ww < 8:
+            return []
+
+        ru0, rv0, ru1, rv1 = roi_uv
+        roi_w = max(1e-4, ru1 - ru0)
+        roi_h = max(1e-4, rv1 - rv0)
 
         if HAS_CV2:
             hsv = cv2.cvtColor(work, cv2.COLOR_RGB2HSV)
@@ -251,12 +329,14 @@ class KtrClassicCvDetector:
             h_deg, s_norm, v_norm = _rgb_to_hsv_np(work)
 
         candidates: List[CandidateBox] = []
+        raw_min_px = max(3, min_pixels // 2)
+        dilate_r = 2 if downsample > 1 else 1
 
         def extract_for_class(mask_raw: np.ndarray, cls_name: str):
             # Ignore extreme bottom/edge runway orange markings only if huge; keep full airborne view clean
             if not np.any(mask_raw):
                 return
-            mask_closed = _dilate_binary(mask_raw, radius=2)
+            mask_closed = _dilate_binary(mask_raw, radius=dilate_r)
             if HAS_CV2:
                 num_lbl, _, stats, _ = cv2.connectedComponentsWithStats(mask_closed.astype(np.uint8), connectivity=8)
                 boxes = []
@@ -266,30 +346,31 @@ class KtrClassicCvDetector:
                     w = int(stats[idx, cv2.CC_STAT_WIDTH])
                     h = int(stats[idx, cv2.CC_STAT_HEIGHT])
                     area = int(stats[idx, cv2.CC_STAT_AREA])
-                    if area >= 10:
+                    if area >= min_pixels:
                         boxes.append((x, y, x + w, y + h, area))
             else:
-                boxes = _extract_bboxes_numpy(mask_closed, min_pixels=10)
+                boxes = _extract_bboxes_numpy(mask_closed, min_pixels=min_pixels)
 
             for x0, y0, x1, y1, pix_cnt in boxes:
                 # Re-tighten to original (non-dilated) foreground pixels inside this cluster
                 sub_raw = mask_raw[y0:y1, x0:x1]
                 ry, rx = np.nonzero(sub_raw)
-                if ry.size < 4:
+                if ry.size < raw_min_px:
                     continue
                 tx0 = x0 + int(rx.min())
                 ty0 = y0 + int(ry.min())
                 tx1 = x0 + int(rx.max()) + 1
                 ty1 = y0 + int(ry.max()) + 1
 
-                # Add slight safety margin around detected airframe silhouette so dark wing edges are included (>=90% HH coverage!)
-                u0 = max(0.0, (tx0 / float(ww)) - self.box_pad_uv)
-                v0 = max(0.0, (ty0 / float(wh)) - self.box_pad_uv)
-                u1 = min(1.0, (tx1 / float(ww)) + self.box_pad_uv)
-                v1 = min(1.0, (ty1 / float(wh)) + self.box_pad_uv)
+                # Map tile-local pixel bounds back to full-frame normalized UV [0..1]
+                pad_uv = self.box_pad_uv if downsample > 1 else (self.box_pad_uv * 0.5)
+                u0 = max(0.0, ru0 + (tx0 / float(ww)) * roi_w - pad_uv)
+                v0 = max(0.0, rv0 + (ty0 / float(wh)) * roi_h - pad_uv)
+                u1 = min(1.0, ru0 + (tx1 / float(ww)) * roi_w + pad_uv)
+                v1 = min(1.0, rv0 + (ty1 / float(wh)) * roi_h + pad_uv)
                 bw = u1 - u0
                 bh = v1 - v0
-                if bw < 0.006 or bh < 0.006:
+                if bw < min_box_uv or bh < min_box_uv:
                     continue
                 if bw > 0.65 or bh > 0.65:
                     continue  # Reject huge ground/sky artifacts
@@ -325,16 +406,91 @@ class KtrClassicCvDetector:
 
         return candidates
 
+    def _run_tiled_search(
+        self,
+        raw_rgb_u8: np.ndarray,
+        desired_target: str,
+    ) -> Tuple[List[CandidateBox], int, Tuple[float, float, float, float]]:
+        """
+        SAHI-style adaptive tiled search on full-resolution raw pixels when full-frame
+        detection misses a distant/small aircraft. Scans `tiles_per_frame` overlapping
+        tiles per call (or all tiles when `tiles_per_frame <= 0`).
+        """
+        h_raw, w_raw = raw_rgb_u8.shape[:2]
+        n_tiles = len(self._tile_rois)
+        budget = n_tiles if self.tiles_per_frame <= 0 else min(n_tiles, self.tiles_per_frame)
+
+        all_cands: List[CandidateBox] = []
+        last_idx = self._tile_cursor % n_tiles
+        last_roi = self._tile_rois[last_idx]
+
+        for _ in range(budget):
+            idx = self._tile_cursor % n_tiles
+            self._tile_cursor = (idx + 1) % n_tiles
+            roi = self._tile_rois[idx]
+            last_idx = idx
+            last_roi = roi
+
+            u0, v0, u1, v1 = roi
+            x0 = max(0, min(w_raw - 2, int(round(u0 * w_raw))))
+            y0 = max(0, min(h_raw - 2, int(round(v0 * h_raw))))
+            x1 = max(x0 + 2, min(w_raw, int(round(u1 * w_raw))))
+            y1 = max(y0 + 2, min(h_raw, int(round(v1 * h_raw))))
+            tile_rgb = raw_rgb_u8[y0:y1, x0:x1, :]
+            if tile_rgb.size == 0:
+                continue
+
+            # Keep native tile resolution (cap only extreme >640px tiles so 4K frames stay fast)
+            th, tw = tile_rgb.shape[:2]
+            if tw > 640 or th > 480:
+                scale = min(640.0 / tw, 480.0 / th)
+                nw, nh = max(32, int(round(tw * scale))), max(24, int(round(th * scale)))
+                if HAS_CV2:
+                    tile_rgb = cv2.resize(tile_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
+                else:
+                    tile_rgb = np.asarray(
+                        Image.fromarray(tile_rgb).resize((nw, nh), Image.Resampling.BILINEAR),
+                        dtype=np.uint8,
+                    )
+
+            exact_roi = (x0 / float(w_raw), y0 / float(h_raw), x1 / float(w_raw), y1 / float(h_raw))
+            tile_cands = self._segment_rivals(
+                tile_rgb,
+                desired_target=desired_target,
+                roi_uv=exact_roi,
+                downsample=1,
+                min_pixels=4,
+                min_box_uv=0.0025,
+            )
+            if tile_cands:
+                all_cands.extend(tile_cands)
+                break  # Found distant target — return immediately with this tile
+
+        return all_cands, last_idx, last_roi
+
     def detect_rgb(
         self,
         rgb_u8: np.ndarray,
         desired_target: str = "rival_1",
         telemetry_hint_uv: Optional[Tuple[float, float]] = None,
     ) -> DetectionResult:
-        """Run KTR 4.1 detection on an RGB numpy array."""
+        """Run KTR 4.1 full-frame detection with adaptive SAHI tiled search fallback."""
         t0 = time.perf_counter()
         proc = self._preprocess_rgb(rgb_u8)
         cands = self._segment_rivals(proc, desired_target)
+
+        scan_mode = "FULL"
+        scan_grid = (1, 1)
+        scan_tile_idx = -1
+        scan_tile_count = 1
+        scan_tile_uv = (0.0, 0.0, 1.0, 1.0)
+
+        # Stage 2: If full-frame missed and tiled search is enabled, sweep overlapping high-res tiles!
+        if not cands and (self.tile_grid[0] > 1 or self.tile_grid[1] > 1):
+            cands, scan_tile_idx, scan_tile_uv = self._run_tiled_search(rgb_u8, desired_target)
+            scan_grid = self.tile_grid
+            scan_tile_count = len(self._tile_rois)
+            scan_mode = f"TILE_{scan_grid[0]}X{scan_grid[1]}"
 
         if not cands:
             self._streak_frames = 0
@@ -356,6 +512,11 @@ class KtrClassicCvDetector:
                 bbox_h_pct=0.0,
                 bbox_max_pct=0.0,
                 candidate_count=0,
+                scan_mode=scan_mode,
+                scan_grid=scan_grid,
+                scan_tile_idx=scan_tile_idx,
+                scan_tile_count=scan_tile_count,
+                scan_tile_uv=scan_tile_uv,
             )
 
         max_area = max(c.area_norm for c in cands)
@@ -429,6 +590,11 @@ class KtrClassicCvDetector:
             bbox_h_pct=best.h_pct,
             bbox_max_pct=best.max_pct,
             candidate_count=len(cands),
+            scan_mode=scan_mode,
+            scan_grid=scan_grid,
+            scan_tile_idx=scan_tile_idx,
+            scan_tile_count=scan_tile_count,
+            scan_tile_uv=scan_tile_uv,
         )
 
     def detect_jpeg(

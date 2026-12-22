@@ -7,11 +7,7 @@
 #include "Widgets/SLeafWidget.h"
 
 /**
- * Clean PIE-only camera overlay for IMX477 nose feed:
- * - Subtle AV hit zone ([25%..75%] x [10%..90%])
- * - Target bounding box (AH) & center '+' marker with target name and distance
- * - Clear directional banner when the target is outside the frame or lost
- * Never rendered into SceneCapture2D raw camera exports.
+ * Clean PIE-only IMX477 camera reticle overlay for L_TargetTrackingTest.
  */
 class STalonTargetReticleOverlay : public SLeafWidget
 {
@@ -39,10 +35,7 @@ private:
 };
 
 /**
- * Redesigned Talon translucent dark-glass HUD for L_TargetTrackingTest:
- * - Top-center shortcuts pill: C (Camera) | SPACE (Pause/Play) | T (Panel) | H (HUD)
- * - Left panel: Telemetry clearly distinguishing MAIN UAV vs RIVAL TARGET
- * - Right panel (collapsible via T): Simplified Scenario & Rival Controls with 5 presets
+ * Competition-Broadcast Aviation OSD + Collapsible TAB Tools Drawer for L_TargetTrackingTest.
  */
 class STalonTargetTrackingPanel : public SCompoundWidget
 {
@@ -55,37 +48,31 @@ public:
 
 private:
 	TWeakObjectPtr<ATalonTargetTrackingManager> Manager;
-	FButtonStyle FlatGlassButtonStyle;
-	FButtonStyle FlatPillButtonStyle;
+	FButtonStyle FlatBtnStyle;
+	FButtonStyle FlatPillStyle;
 
-	// Visibility & Top Shortcuts
+	// Top bar
+	FText GetStatusPillText() const;
+	FSlateColor GetStatusPillColor() const;
+	FText GetScenarioNameTag() const;
 	FText GetTopCameraPillText() const;
 	FText GetTopPlayPillText() const;
-	FText GetTopTargetOverlayPillText() const;
+	FSlateColor GetToolsPillBgColor() const;
+	FSlateColor GetToolsPillTextColor() const;
+	EVisibility GetToolsDrawerVisibility() const;
 
-	// Left Panel — Header & Main UAV Telemetry
-	FText GetScenarioHeaderText() const;
-	FText GetScenarioStateText() const;
-	FSlateColor GetScenarioStateColor() const;
-	FText GetMainSpeedText() const;
-	FText GetMainStateSubText() const;
-
-	// Left Panel — Rival Target Telemetry
-	FText GetVisibilityBadgeText() const;
-	FSlateColor GetVisibilityBadgeColor() const;
-	FText GetDistance3DText() const;
-	FText GetDistanceHVText() const;
-	FText GetTargetSizeText() const;
-	FText GetTargetSizeSubText() const;
-	FSlateColor GetTargetSizeColor() const;
-	FText GetLockDurationText() const;
-	FText GetLockSubText() const;
+	// Bottom broadcast OSD strip
+	FText GetIasText() const;
+	FText GetAltText() const;
+	FText GetDistText() const;
+	FSlateColor GetDistColor() const;
+	FText GetSizeText() const;
+	FSlateColor GetSizeColor() const;
+	FText GetLockText() const;
 	FSlateColor GetLockColor() const;
-	FText GetPixelCoordsText() const;
-	FText GetPixelCoordsSubText() const;
-	FSlateColor GetPixelCoordsColor() const;
+	FText GetSimTimeText() const;
 
-	// Right Panel — Simplified Controls
+	// Drawer controls
 	FText GetScenarioToggleLabel() const;
 	FSlateColor GetScenarioButtonColor() const;
 	FText GetRivalToggleLabel() const;
@@ -95,10 +82,11 @@ private:
 	FText GetAltOffsetLabelText() const;
 	FSlateColor GetAltPresetButtonColor(float TargetOffsetM) const;
 	FText GetReticleLabel() const;
+	FSlateColor GetReticleBtnColor() const;
 	FText GetTrailsLabel() const;
+	FSlateColor GetTrailsBtnColor() const;
 	FText GetAutoReengageLabel() const;
-	FText GetRightTimeAndLogText() const;
-	FSlateColor GetRightLogColor() const;
+	FSlateColor GetAutoReengageBtnColor() const;
 	FText GetFooterStatusText() const;
 
 	// Handlers
@@ -114,5 +102,6 @@ private:
 	FReply OnToggleTrailsClicked();
 	FReply OnToggleAutoReengageClicked();
 	FReply OnToggleCameraClicked();
+	FReply OnToggleToolsClicked();
 	FReply OnToggleHudClicked();
 };

@@ -17,6 +17,15 @@ class STalonLockOnReticleOverlay;
 class STalonLockOnHudPanel;
 
 UENUM(BlueprintType)
+enum class ETalonTileScanMode : uint8
+{
+	Off     UMETA(DisplayName = "OFF (Full Frame)"),
+	Grid2x2 UMETA(DisplayName = "2x2 (4 Tiles)"),
+	Grid3x3 UMETA(DisplayName = "3x3 (9 Tiles)"),
+	Grid4x3 UMETA(DisplayName = "4x3 (12 Tiles)")
+};
+
+UENUM(BlueprintType)
 enum class ETalonLockOnCameraMode : uint8
 {
 	NoseIMX477   UMETA(DisplayName = "IMX477 Nose"),
@@ -105,6 +114,15 @@ struct TALONCONTROLS_API FTalonDetectorState
 	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") float JudgeContinuousLockSec = 0.0f;
 	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") int32 JudgeValidLocks = 0;
 	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") FString JudgeVerdict = TEXT("WAITING");
+
+	// Adaptive SAHI Tiled Search telemetry (when target is lost/distant)
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") FString ScanMode = TEXT("FULL");
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") int32 ScanGridCols = 1;
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") int32 ScanGridRows = 1;
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") int32 ScanTileIdx = -1;
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") int32 ScanTileCount = 1;
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") FVector2D ScanTileMinUv = FVector2D::ZeroVector;
+	UPROPERTY(BlueprintReadOnly, Category="Talon|LockOn") FVector2D ScanTileMaxUv = FVector2D(1.0, 1.0);
 };
 
 USTRUCT(BlueprintType)
@@ -197,25 +215,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") int32 GroundTruthTxPort = 5507;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") bool bEnableGroundTruthUdpOut = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") float ConnectionTimeoutSec = 1.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Simulation") bool bAutoStartJsbsimOnPlay = true;
 
 	// IMX477 Optical parameters (matching BP_IMX477CameraRig)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|IMX477") int32 NativeImageWidth = 4056;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|IMX477") int32 NativeImageHeight = 3040;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|IMX477") float PrewarpHFovDeg = 123.80f;
 
-	// UI Toggles (SAS Aerospace signature translucent dark-glass HUD)
+	// UI Toggles (SAS Aerospace competition-broadcast OSD + collapsible Tools drawer)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowHud = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowToolsDrawer = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowReticleOverlay = true;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowGroundTruthCompare = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowScanGridOverlay = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowGroundTruthCompare = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowFlightTrails = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bShowArenaBounds = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|UI") bool bPreviewRival2Visible = true;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Vision") ETalonTileScanMode TileScanMode = ETalonTileScanMode::Grid3x3;
 
 	// Interactive & Automation API
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleCameraView();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void SetCameraMode(ETalonLockOnCameraMode NewMode);
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleHudVisibility();
+	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleToolsDrawer();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleReticleOverlay();
+	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleScanGridOverlay();
+	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void SetTileScanMode(ETalonTileScanMode NewMode);
+	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void CycleTileScanMode();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleGroundTruthCompare();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleFlightTrails();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void TogglePreviewRival2();
@@ -235,7 +261,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") ETalonLockOnCameraMode GetCameraMode() const { return ActiveCameraMode; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsNoseCameraActive() const { return ActiveCameraMode == ETalonLockOnCameraMode::NoseIMX477; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsHudVisible() const { return bShowHud; }
+	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsToolsDrawerVisible() const { return bShowToolsDrawer; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsReticleVisible() const { return bShowReticleOverlay; }
+	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsScanGridVisible() const { return bShowScanGridOverlay; }
+	UFUNCTION(BlueprintPure, Category="Talon|LockOn") ETalonTileScanMode GetTileScanMode() const { return TileScanMode; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsGroundTruthCompareVisible() const { return bShowGroundTruthCompare; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsFlightTrailsVisible() const { return bShowFlightTrails; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsStandbyPreviewMoving() const { return bStandbyPreviewMoving; }
@@ -313,6 +342,8 @@ private:
 	bool bBuiltinChaseInit = false;
 	float BuiltinChaseYawDeg = 0.0f;
 	float SmoothedFps = 60.0f;
+	double PreviewScanAccumSec = 0.0;
+	int32 PreviewScanTileIdx = 0;
 
 	// Optional child Python process handle (launched on demand from HUD button)
 	FProcHandle LiveRunnerProc;

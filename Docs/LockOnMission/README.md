@@ -32,8 +32,11 @@ Both our Talon 1400 (`BP_Talon1400`) and the rival aircraft(s) (`BP_TargetAircra
 ### Step 2: Launch Live Dual-Aircraft 6-DoF Lock-On Mission
 **macOS:**
 ```zsh
-# Live vision-driven 6-DoF lock-on (TCP 5510 raw IMX477 -> KTR 4.1 CV -> PID -> JSBSim)
+# Live vision-driven 6-DoF lock-on (TCP 5510 raw IMX477 -> KTR 4.1 CV + adaptive 3x3 tiled search -> PID -> JSBSim)
 ./Sim/run_lockon_mission.sh
+
+# Selectable SAHI-style adaptive tiled search grid when target is distant/lost (off | 2x2 | 3x3 | 4x3)
+./Sim/run_lockon_mission.sh --tile-grid 4x3 --tiles-per-frame 2
 
 # Dual-rival competition test (lock Rival 1 Red -> switch -> lock Rival 2 Blue)
 ./Sim/run_lockon_mission.sh --scenario dual_rival_swap --rivals 2 --duration 90
@@ -55,12 +58,13 @@ Sim\run_lockon_mission.bat --scenario dual_rival_swap --rivals 2 --duration 90
 
 ### Keyboard Shortcuts in PIE (`L_LockOnTest`)
 - **`C`**: Cycle 4 tactical cameras — `IMX477 Nose` → `Ownship Chase` → `Air-to-Air Tactical` → `Rival Wingman`
-- **`H`**: Toggle translucent Mission HUD panels
-- **`T`**: Toggle `AV` hit zone + Detector `AH` reticle + top-right millisecond server clock
-- **`G`**: Toggle Ground-Truth `HH` verification corner brackets (compare Detector `AH` vs GT `HH` live!)
+- **`TAB`**: Open / close the collapsible **Tools Drawer** (JSBSim start/stop, SAHI tiled search `OFF / 2×2 / 3×3 / 4×3`, Rival 2, overlays, 4K raw capture)
+- **`H`**: Toggle the minimalist broadcast OSD
+- **`T`**: Toggle `AV` hit zone + Detector `AH` reticle + adaptive scan grid + top-right millisecond server clock
+- **`G`**: Toggle Ground-Truth `HH` verification corner brackets (OFF by default; enable to compare Detector `AH` vs GT `HH` live)
 - **`F`**: Toggle 3D flight trails (external cameras only; never pollutes IMX477 nose feed)
-- **`2`**: Show/hide Rival 2 (Cobalt Blue + Yellow). Rival 2 is visible by default in standby; the HUD button says whether it is visible. During a live mission, rival visibility is controlled by `--rivals` and the toggle is intentionally unavailable.
-- **`SPACE`**: Pause / resume standby airborne preview (before Python connects)
+- **`2`**: Show/hide Rival 2 (Cobalt Blue + Yellow) in standby preview
+- **`SPACE`**: Pause / resume standby airborne preview | **`R`**: Reset flight
 
 ---
 
@@ -81,10 +85,16 @@ The AI team can plug any external detector directly into the live closed-loop fl
      "detected": true,
      "confidence": 0.91,
      "latency_ms": 12.4,
-     "ah_box_uv": [0.46, 0.44, 0.54, 0.52]
+     "ah_box_uv": [0.46, 0.44, 0.54, 0.52],
+     "scan_mode": "TILE_3X3",
+     "scan_grid": [3, 3],
+     "scan_tile_idx": 4,
+     "scan_tile_count": 9,
+     "scan_tile_uv": [0.30, 0.30, 0.70, 0.70]
    }
    ```
    - `ah_box_uv` is normalized `[u_min, v_min, u_max, v_max]` in `[0..1]`.
+   - `scan_mode`, `scan_grid`, `scan_tile_idx`, `scan_tile_count`, and `scan_tile_uv` are optional; when supplied during `detected: false`, Unreal displays the subtle active SAHI scan tile on the nose-cam OSD.
    - The runner immediately steers JSBSim via KTR §4.1 PID controllers, displays your `AH` box in Unreal (`#FF0000` red during lock-on), and audits your detector honestly against Ground-Truth `HH` (`UDP 5507`) for **coverage (`>= 90%`)**, **IoU**, **center offset (`<= w_HH/2, h_HH/2`)**, **size (`>= 5%` rule / `>= 6%` recommended)**, and **4.0 s continuous lock**!
 4. Need labeled 4K training data? Click **Capture 4K Raw + YOLO Label** in the HUD to export raw `4056×3040` IMX477 PNG + multi-target YOLO `.txt` labels to `Saved/LockOnMissionLogs/snapshots/`.
 

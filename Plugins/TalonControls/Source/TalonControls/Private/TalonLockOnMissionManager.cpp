@@ -1,5 +1,6 @@
 #include "TalonLockOnMissionManager.h"
 #include "STalonLockOnHud.h"
+#include "TalonCameraStreamActor.h"
 #include "TalonControlsComponent.h"
 #include "TalonFlightBridgeActor.h"
 
@@ -108,8 +109,11 @@ void ATalonLockOnMissionManager::BeginPlay()
 	StandbyPreviewTimeSec = 0.0;
 	ActiveCameraMode = ETalonLockOnCameraMode::NoseIMX477;
 	bShowHud = true;
-	bShowGroundTruthCompare = true;
+	bShowToolsDrawer = false;
+	bShowGroundTruthCompare = false;
 	SmoothedFps = 60.0f;
+	PreviewScanAccumSec = 0.0;
+	PreviewScanTileIdx = 0;
 	bA2ACamInit = false;
 	bRivalCamInit = false;
 	TrailSampleAccumSec = 0.0;
@@ -129,6 +133,24 @@ void ATalonLockOnMissionManager::BeginPlay()
 	ApplyMissionRenderQuality();
 	OpenSockets();
 
+	// Ensure L_LockOnTest streams crisp 1280x960 frames when adaptive tiled search is active
+	// (640x480 is too coarse to slice into 9 or 12 tiles for distant UAV detection).
+	if (TileScanMode != ETalonTileScanMode::Off)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			for (TActorIterator<ATalonCameraStreamActor> It(World); It; ++It)
+			{
+				if (It->StreamWidth < 1280 || It->StreamHeight < 960)
+				{
+					It->StreamWidth = 1280;
+					It->StreamHeight = 960;
+				}
+				break;
+			}
+		}
+	}
+
 	// Initialize continuous airborne dual-aircraft flight at 100 m AGL (starts flying immediately on Play!)
 	// Make both rivals visible in the default preview so the two-aircraft interaction is immediately apparent.
 	bPreviewRival2Visible = true;
@@ -141,6 +163,11 @@ void ATalonLockOnMissionManager::BeginPlay()
 
 	LatestSnapshot = ComputeSnapshotNow();
 	UpdateUiWidgets();
+
+	if (bAutoStartJsbsimOnPlay)
+	{
+		ToggleLiveJsbsimProcess();
+	}
 }
 
 void ATalonLockOnMissionManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -354,6 +381,7 @@ void ATalonLockOnMissionManager::EnsureInputBound()
 	EnableInput(PC);
 	if (InputComponent)
 	{
+		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATalonLockOnMissionManager::ToggleToolsDrawer);
 		InputComponent->BindKey(EKeys::T, IE_Pressed, this, &ATalonLockOnMissionManager::ToggleReticleOverlay);
 		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &ATalonLockOnMissionManager::ToggleGroundTruthCompare);
 		InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ATalonLockOnMissionManager::ToggleFlightTrails);
@@ -840,6 +868,36 @@ void ATalonLockOnMissionManager::ApplyDetectorPacketJson(const FString& JsonPayl
 	{
 		DetectorState.bHasPredictedUv = false;
 	}
+
+	DetectorState.ScanMode = GetStr(TEXT("scan_mode"), TEXT("FULL"));
+	DetectorState.ScanTileIdx = static_cast<int32>(GetNum(TEXT("scan_tile_idx"), -1));
+	DetectorState.ScanTileCount = FMath::Max(1, static_cast<int32>(GetNum(TEXT("scan_tile_count"), 1)));
+	const TArray<TSharedPtr<FJsonValue>>* GridArr = nullptr;
+	if (Root->TryGetArrayField(TEXT("scan_grid"), GridArr) && GridArr && GridArr->Num() >= 2)
+	{
+		DetectorState.ScanGridCols = FMath::Max(1, static_cast<int32>((*GridArr)[0]->AsNumber()));
+		DetectorState.ScanGridRows = FMath::Max(1, static_cast<int32>((*GridArr)[1]->AsNumber()));
+	}
+	else
+	{
+		DetectorState.ScanGridCols = 1;
+		DetectorState.ScanGridRows = 1;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* TileUvArr = nullptr;
+	if (Root->TryGetArrayField(TEXT("scan_tile_uv"), TileUvArr) && TileUvArr && TileUvArr->Num() >= 4)
+	{
+		DetectorState.ScanTileMinUv = FVector2D(
+			FMath::Clamp((*TileUvArr)[0]->AsNumber(), 0.0, 1.0),
+			FMath::Clamp((*TileUvArr)[1]->AsNumber(), 0.0, 1.0));
+		DetectorState.ScanTileMaxUv = FVector2D(
+			FMath::Clamp((*TileUvArr)[2]->AsNumber(), 0.0, 1.0),
+			FMath::Clamp((*TileUvArr)[3]->AsNumber(), 0.0, 1.0));
+	}
+	else
+	{
+		DetectorState.ScanTileMinUv = FVector2D::ZeroVector;
+		DetectorState.ScanTileMaxUv = FVector2D(1.0, 1.0);
+	}
 }
 
 void ATalonLockOnMissionManager::ResetBuiltinFlight()
@@ -1111,8 +1169,16 @@ void ATalonLockOnMissionManager::ToggleLiveJsbsimProcess()
 		return;
 	}
 
+	const TCHAR* TileArg = TEXT("3x3");
+	switch (TileScanMode)
+	{
+	case ETalonTileScanMode::Off:     TileArg = TEXT("off"); break;
+	case ETalonTileScanMode::Grid2x2: TileArg = TEXT("2x2"); break;
+	case ETalonTileScanMode::Grid3x3: TileArg = TEXT("3x3"); break;
+	case ETalonTileScanMode::Grid4x3: TileArg = TEXT("4x3"); break;
+	}
 	const FString Scen = bPreviewRival2Visible ? TEXT("dual_rival_swap --rivals 2 --duration 120") : TEXT("tail_chase --rivals 1 --duration 120");
-	const FString Args = FString::Printf(TEXT("\"%s\" --scenario %s --detector vision"), *ScriptPath, *Scen);
+	const FString Args = FString::Printf(TEXT("\"%s\" --scenario %s --detector vision --tile-grid %s"), *ScriptPath, *Scen, TileArg);
 
 	LiveRunnerProc = FPlatformProcess::CreateProc(*PyExe, *Args, true, true, true, nullptr, 0, *ProjDir, nullptr);
 	if (LiveRunnerProc.IsValid())
@@ -1823,7 +1889,32 @@ void ATalonLockOnMissionManager::ToggleCameraView()
 }
 
 void ATalonLockOnMissionManager::ToggleHudVisibility() { bShowHud = !bShowHud; UpdateUiWidgets(); }
+void ATalonLockOnMissionManager::ToggleToolsDrawer() { bShowToolsDrawer = !bShowToolsDrawer; UpdateUiWidgets(); }
 void ATalonLockOnMissionManager::ToggleReticleOverlay() { bShowReticleOverlay = !bShowReticleOverlay; UpdateUiWidgets(); }
+void ATalonLockOnMissionManager::ToggleScanGridOverlay() { bShowScanGridOverlay = !bShowScanGridOverlay; UpdateUiWidgets(); }
+void ATalonLockOnMissionManager::SetTileScanMode(ETalonTileScanMode NewMode)
+{
+	if (TileScanMode == NewMode) return;
+	TileScanMode = NewMode;
+	PreviewScanTileIdx = 0;
+	PreviewScanAccumSec = 0.0;
+	if (IsLiveJsbsimProcessRunning())
+	{
+		StopLiveJsbsimProcess();
+		ToggleLiveJsbsimProcess();
+	}
+	UpdateUiWidgets();
+}
+void ATalonLockOnMissionManager::CycleTileScanMode()
+{
+	switch (TileScanMode)
+	{
+	case ETalonTileScanMode::Off:     SetTileScanMode(ETalonTileScanMode::Grid2x2); break;
+	case ETalonTileScanMode::Grid2x2: SetTileScanMode(ETalonTileScanMode::Grid3x3); break;
+	case ETalonTileScanMode::Grid3x3: SetTileScanMode(ETalonTileScanMode::Grid4x3); break;
+	default:                          SetTileScanMode(ETalonTileScanMode::Off); break;
+	}
+}
 void ATalonLockOnMissionManager::ToggleGroundTruthCompare() { bShowGroundTruthCompare = !bShowGroundTruthCompare; UpdateUiWidgets(); }
 void ATalonLockOnMissionManager::ToggleFlightTrails() { bShowFlightTrails = !bShowFlightTrails; }
 void ATalonLockOnMissionManager::TogglePreviewRival2()
@@ -1892,10 +1983,31 @@ FString ATalonLockOnMissionManager::CaptureFullResRawSnapshot()
 	const FString YoloPath = FPaths::Combine(OutDir, BaseName + TEXT(".txt"));
 
 	UTextureRenderTarget2D* PrevRT = Cap->TextureTarget;
+	Cap->bAlwaysPersistRenderingState = true;
+	Cap->PostProcessBlendWeight = 1.0f;
+	Cap->PostProcessSettings.bOverride_VignetteIntensity = true;
+	Cap->PostProcessSettings.VignetteIntensity = 0.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureMethod = true;
+	Cap->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Basic;
+	Cap->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+	Cap->PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+	Cap->PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
+	Cap->PostProcessSettings.bOverride_AutoExposureBias = true;
+	Cap->PostProcessSettings.AutoExposureBias = 1.85f;
+
+	// Use clean rectilinear optical capture for crisp edge-to-edge 4K AI training images (no distorted edge clamping border)
+	const TArray<FWeightedBlendable> SavedBlendables = Cap->PostProcessSettings.WeightedBlendables.Array;
+	const float SavedFov = Cap->FOVAngle;
 	Cap->TextureTarget = FullResRenderTarget;
 	Cap->CaptureScene();
 	FlushRenderingCommands();
+	// Second capture ensures eye adaptation & RT mip state are fully settled
+	Cap->CaptureScene();
+	FlushRenderingCommands();
 	const bool bSaved = CaptureSceneTargetToPng(FullResRenderTarget, PngPath);
+	Cap->FOVAngle = SavedFov;
+	Cap->PostProcessSettings.WeightedBlendables.Array = SavedBlendables;
 	Cap->TextureTarget = PrevRT ? PrevRT : StreamRenderTarget.Get();
 
 	if (bSaved)
@@ -2022,6 +2134,47 @@ void ATalonLockOnMissionManager::Tick(float DeltaSeconds)
 		D.LocksConfirmed = BuiltinLocksConfirmed;
 		D.FsmState = bCanLock ? TEXT("LOCK_CANDIDATE") : (D.bDetected ? TEXT("TRACK") : TEXT("SEARCH"));
 		D.JudgeVerdict = TEXT("BUILTIN_PREVIEW_NOT_CV");
+
+		// Adaptive tiled search preview sweep whenever target is not in frame
+		if (!D.bDetected && TileScanMode != ETalonTileScanMode::Off)
+		{
+			const int32 Cols = (TileScanMode == ETalonTileScanMode::Grid2x2) ? 2 : (TileScanMode == ETalonTileScanMode::Grid4x3 ? 4 : 3);
+			const int32 Rows = (TileScanMode == ETalonTileScanMode::Grid2x2) ? 2 : 3;
+			const int32 Total = Cols * Rows;
+			PreviewScanAccumSec += static_cast<double>(DeltaSeconds);
+			if (PreviewScanAccumSec >= 0.16)
+			{
+				PreviewScanAccumSec = FMath::Fmod(PreviewScanAccumSec, 0.16);
+				PreviewScanTileIdx = (PreviewScanTileIdx + 1) % Total;
+			}
+			const int32 R = PreviewScanTileIdx / Cols;
+			const int32 C = PreviewScanTileIdx % Cols;
+			constexpr double Ov = 0.16;
+			const double TileW = 1.0 / (Cols - (Cols - 1) * Ov);
+			const double TileH = 1.0 / (Rows - (Rows - 1) * Ov);
+			const double StepU = (Cols > 1) ? ((1.0 - TileW) / (Cols - 1)) : 0.0;
+			const double StepV = (Rows > 1) ? ((1.0 - TileH) / (Rows - 1)) : 0.0;
+			const double U0 = FMath::Clamp(C * StepU, 0.0, 1.0 - TileW);
+			const double V0 = FMath::Clamp(R * StepV, 0.0, 1.0 - TileH);
+
+			D.ScanMode = FString::Printf(TEXT("TILE_%dX%d"), Cols, Rows);
+			D.ScanGridCols = Cols;
+			D.ScanGridRows = Rows;
+			D.ScanTileIdx = PreviewScanTileIdx;
+			D.ScanTileCount = Total;
+			D.ScanTileMinUv = FVector2D(U0, V0);
+			D.ScanTileMaxUv = FVector2D(FMath::Min(1.0, U0 + TileW), FMath::Min(1.0, V0 + TileH));
+		}
+		else
+		{
+			D.ScanMode = TEXT("FULL");
+			D.ScanGridCols = 1;
+			D.ScanGridRows = 1;
+			D.ScanTileIdx = -1;
+			D.ScanTileCount = 1;
+			D.ScanTileMinUv = FVector2D::ZeroVector;
+			D.ScanTileMaxUv = FVector2D(1.0, 1.0);
+		}
 	}
 	else
 	{

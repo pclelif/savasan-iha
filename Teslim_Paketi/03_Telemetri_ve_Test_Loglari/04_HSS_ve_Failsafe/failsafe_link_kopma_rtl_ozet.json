@@ -1,0 +1,85 @@
+{
+  "session": "hss_failsafe_control_link_rtl_seed42_20261215_234512",
+  "map": "L_HssFailsafeTest",
+  "scenario": "failsafe_control_link_rtl",
+  "seed": 42,
+  "wind_mps": 1.0,
+  "duration_sec": 90.0,
+  "hss_zone_source": "mock_competition_server",
+  "physics_source": "JSBSim_6DoF_talon1400",
+  "zones": [
+    {
+      "id": "hss_1",
+      "type": "HSS",
+      "n": 215.0,
+      "e": 15.0,
+      "radius_m": 55.0,
+      "pre_warning_sec": 2.0,
+      "activate_sec": 6.0,
+      "deactivate_sec": 60.0
+    }
+  ],
+  "metrics": {
+    "hss_violation_sec": 0.0,
+    "hss_penalty_pts": 0.0,
+    "hss_forced_landing": false,
+    "min_active_clearance_m": 25.73,
+    "hss_avoid_time_sec": 17.45,
+    "geofence_breach_count": 0,
+    "geofence_max_breach_sec": 0.0,
+    "geofence_penalty_pts": 0.0,
+    "geofence_disqualified": false,
+    "geofence_guard_activations": 0,
+    "telemetry_drop_count": 0,
+    "telemetry_missing_total_sec": 0.0,
+    "telemetry_expulsion_penalty_pts": 0.0,
+    "telemetry_forced_landing_required": false,
+    "rtl_activated": true,
+    "rtl_reached_home_orbit": true,
+    "rtl_orbit_hold_sec": 10.26,
+    "terminate_verified": false,
+    "termination_commands": null,
+    "false_detections_rejected": 0,
+    "false_locks_sent": 0,
+    "target_loss_fallback_verified": false,
+    "watchdog_triggered": false,
+    "min_alt_m": 78.13,
+    "max_alt_m": 99.87,
+    "min_nz_g": 0.75,
+    "max_nz_g": 1.21,
+    "total_penalty_pts": 0.0
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 3.86,
+      "mode": "PRE_WARN_REROUTE",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 6.0,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 14.13,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 14.83,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 22.0,
+      "mode": "RTL_FAILSAFE",
+      "reason": "CONTROL_LINK_LOSS_10.0s"
+    }
+  ],
+  "judge_events": []
+}

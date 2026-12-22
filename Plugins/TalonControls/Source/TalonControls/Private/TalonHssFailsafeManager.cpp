@@ -47,6 +47,9 @@ void ATalonHssFailsafeManager::BeginPlay()
 	ActiveCameraMode = ETalonHssCameraMode::ChaseCam;
 	ActivePreset = ETalonHssScenarioPreset::DynamicHss;
 	bBuiltinMoving = true;
+	bShowHud = true;
+	bShowToolsDrawer = false;
+	bShowMiniMap = true;
 	bChaseInit = false;
 	bOverviewInit = false;
 	TrailPtsCm.Reset();
@@ -223,6 +226,8 @@ void ATalonHssFailsafeManager::EnsureInputBound()
 	EnableInput(PC);
 	if (InputComponent)
 	{
+		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &ATalonHssFailsafeManager::ToggleToolsDrawer);
+		InputComponent->BindKey(EKeys::M, IE_Pressed, this, &ATalonHssFailsafeManager::ToggleMiniMap);
 		InputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &ATalonHssFailsafeManager::TogglePauseFlight);
 		InputComponent->BindKey(EKeys::R, IE_Pressed, this, &ATalonHssFailsafeManager::ResetMission);
 		InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ATalonHssFailsafeManager::ToggleFlightTrails);
@@ -1039,6 +1044,8 @@ void ATalonHssFailsafeManager::ToggleCameraView()
 }
 
 void ATalonHssFailsafeManager::ToggleHudVisibility() { bShowHud = !bShowHud; UpdateUiWidgets(); }
+void ATalonHssFailsafeManager::ToggleToolsDrawer()   { bShowToolsDrawer = !bShowToolsDrawer; UpdateUiWidgets(); }
+void ATalonHssFailsafeManager::ToggleMiniMap()       { bShowMiniMap = !bShowMiniMap; UpdateUiWidgets(); }
 void ATalonHssFailsafeManager::ToggleFlightTrails()  { bShowFlightTrails = !bShowFlightTrails; }
 void ATalonHssFailsafeManager::TogglePauseFlight()   { bBuiltinMoving = !bBuiltinMoving; }
 void ATalonHssFailsafeManager::ResetMission()

@@ -1,9 +1,15 @@
 #include "TalonFlightBridgeActor.h"
 #include "TalonControlsComponent.h"
+#include "TalonHssFailsafeManager.h"
+#include "TalonKamikazeMissionManager.h"
+#include "TalonLockOnMissionManager.h"
+#include "TalonTargetTrackingManager.h"
 #include "Common/UdpSocketBuilder.h"
 #include "Dom/JsonObject.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "SocketSubsystem.h"
@@ -28,13 +34,64 @@ void ATalonFlightBridgeActor::BeginPlay()
 	{
 		EnsureRosTxSocket();
 	}
+	if (bAutoStartJsbsimOnPlay)
+	{
+		StartAutoFlightStream();
+	}
 }
 
 void ATalonFlightBridgeActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	StopAutoFlightStream();
 	CloseRosTxSocket();
 	CloseSocket();
 	Super::EndPlay(EndPlayReason);
+}
+
+void ATalonFlightBridgeActor::StartAutoFlightStream()
+{
+	UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld()) return;
+
+	// Only auto-start standalone JSBSim flight on L_FlightTest (never conflict with dedicated mission managers)
+	for (TActorIterator<ATalonLockOnMissionManager> It(World); It; ++It) return;
+	for (TActorIterator<ATalonKamikazeMissionManager> It(World); It; ++It) return;
+	for (TActorIterator<ATalonHssFailsafeManager> It(World); It; ++It) return;
+	for (TActorIterator<ATalonTargetTrackingManager> It(World); It; ++It) return;
+
+	if (AutoStreamProc.IsValid() && FPlatformProcess::IsProcRunning(AutoStreamProc)) return;
+
+	const FString ProjDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+#if PLATFORM_WINDOWS
+	const FString PyExe = FPaths::Combine(ProjDir, TEXT("Sim/.venv/Scripts/python.exe"));
+#else
+	const FString PyExe = FPaths::Combine(ProjDir, TEXT("Sim/.venv/bin/python"));
+#endif
+	const FString ScriptPath = FPaths::Combine(ProjDir, TEXT("Sim/stream_to_unreal.py"));
+	if (!FPaths::FileExists(PyExe) || !FPaths::FileExists(ScriptPath))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("TalonFlightBridge: Sim/.venv or stream_to_unreal.py not found; skipping auto-launch."));
+		return;
+	}
+
+	const FString Args = FString::Printf(TEXT("\"%s\" --loop --port %d"), *ScriptPath, ListenPort);
+	AutoStreamProc = FPlatformProcess::CreateProc(*PyExe, *Args, true, true, true, nullptr, 0, *ProjDir, nullptr);
+	if (AutoStreamProc.IsValid())
+	{
+		UE_LOG(LogTemp, Log, TEXT("TalonFlightBridge: auto-started standalone JSBSim 6-DoF flight stream (--loop on UDP %d)"), ListenPort);
+	}
+}
+
+void ATalonFlightBridgeActor::StopAutoFlightStream()
+{
+	if (AutoStreamProc.IsValid())
+	{
+		if (FPlatformProcess::IsProcRunning(AutoStreamProc))
+		{
+			FPlatformProcess::TerminateProc(AutoStreamProc, true);
+		}
+		FPlatformProcess::CloseProc(AutoStreamProc);
+	}
 }
 
 void ATalonFlightBridgeActor::OpenSocket()
@@ -166,7 +223,7 @@ bool ATalonFlightBridgeActor::SendRosTelemetryNow()
 	const double OutVz = bRosTelemetryUseEnu ? VuMps : -VuMps;
 
 	const double SimTime = bBridgeConnected
-		? static_cast<double>(LatestPacket.SimTimeSec)
+		? LatestSimTimeSecDouble
 		: (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
 	const double WallTime = FDateTime::UtcNow().ToUnixTimestampDecimal();
 	const TCHAR* CoordFrame = bRosTelemetryUseEnu ? TEXT("enu") : TEXT("ned");
@@ -256,6 +313,9 @@ void ATalonFlightBridgeActor::ResetToStandbyPose()
 	LatestPacket.AltAglM = StandbyAltCm * 0.01f;
 	LatestPacket.PitchDeg = StandbyPitchDeg;
 	LatestPacket.Phase = TEXT("STANDBY");
+	LatestSimTimeSecDouble = 0.0;
+	EpochTimeOffsetSec = 0.0;
+	bHasEpochTimeOffset = false;
 	bHasReceivedPacket = false;
 	bBridgeConnected = false;
 	bChaseInitialized = false;
@@ -283,20 +343,58 @@ bool ATalonFlightBridgeActor::ApplyFlightPacketJson(const FString& JsonPayload)
 	auto ReadFloat = [&Root](const TCHAR* Key, float Fallback) -> float
 	{
 		double Val = 0.0;
-		return Root->TryGetNumberField(Key, Val) ? static_cast<float>(Val) : Fallback;
+		return (Root->TryGetNumberField(Key, Val) && FMath::IsFinite(Val)) ? static_cast<float>(Val) : Fallback;
 	};
 
 	auto ReadDouble = [&Root](const TCHAR* Key, double Fallback) -> double
 	{
 		double Val = 0.0;
-		return Root->TryGetNumberField(Key, Val) ? Val : Fallback;
+		return (Root->TryGetNumberField(Key, Val) && FMath::IsFinite(Val)) ? Val : Fallback;
 	};
 
-	const float PrevSimTime = LatestPacket.SimTimeSec;
+	// Guard against uninitialized MAVROS/EKF NaN/Inf pose packets
+	double TestVal = 0.0;
+	const TCHAR* PoseKeys[] = { TEXT("n"), TEXT("e"), TEXT("alt"), TEXT("roll"), TEXT("pitch"), TEXT("yaw") };
+	for (const TCHAR* Key : PoseKeys)
+	{
+		if (Root->TryGetNumberField(Key, TestVal) && !FMath::IsFinite(TestVal))
+		{
+			return false;
+		}
+	}
+
+	const double PrevSimTime = LatestSimTimeSecDouble;
 	const FVector PrevAnchor = PacketAnchorLoc;
 	const bool bHadPrevious = bHasReceivedPacket;
 
-	LatestPacket.SimTimeSec   = ReadFloat(TEXT("t"), LatestPacket.SimTimeSec);
+	double RawTimeVal = 0.0;
+	const bool bHasRawTime = Root->TryGetNumberField(TEXT("t"), RawTimeVal) && FMath::IsFinite(RawTimeVal);
+	double NormalizedSimTime = PrevSimTime;
+	if (bHasRawTime)
+	{
+		// Auto-rebase Unix epoch timestamps (e.g. MAVROS header.stamp ~1.7e9) in double precision
+		if (RawTimeVal > 1.0e8)
+		{
+			if (!bHasEpochTimeOffset || !bHadPrevious)
+			{
+				EpochTimeOffsetSec = RawTimeVal;
+				bHasEpochTimeOffset = true;
+			}
+			NormalizedSimTime = RawTimeVal - EpochTimeOffsetSec;
+		}
+		else
+		{
+			bHasEpochTimeOffset = false;
+			NormalizedSimTime = RawTimeVal;
+		}
+	}
+	else if (UWorld* World = GetWorld())
+	{
+		NormalizedSimTime = World->GetTimeSeconds();
+	}
+
+	LatestSimTimeSecDouble    = NormalizedSimTime;
+	LatestPacket.SimTimeSec   = static_cast<float>(NormalizedSimTime);
 	LatestPacket.NorthM       = ReadFloat(TEXT("n"), LatestPacket.NorthM);
 	LatestPacket.EastM        = ReadFloat(TEXT("e"), LatestPacket.EastM);
 	LatestPacket.AltAglM      = ReadFloat(TEXT("alt"), LatestPacket.AltAglM);
@@ -314,8 +412,21 @@ bool ATalonFlightBridgeActor::ApplyFlightPacketJson(const FString& JsonPayload)
 	LatestPacket.RollRateDps  = ReadFloat(TEXT("p_dps"), LatestPacket.RollRateDps);
 	LatestPacket.PitchRateDps = ReadFloat(TEXT("q_dps"), LatestPacket.PitchRateDps);
 	LatestPacket.YawRateDps   = ReadFloat(TEXT("r_dps"), LatestPacket.YawRateDps);
-	LatestPacket.AirspeedKmh  = ReadFloat(TEXT("ias_kmh"), LatestPacket.AirspeedKmh);
-	LatestPacket.AirspeedMps  = ReadFloat(TEXT("vt_mps"), LatestPacket.AirspeedKmh / 3.6f);
+
+	double IasKmhVal = 0.0, VtMpsVal = 0.0;
+	const bool bHasIasKmh = Root->TryGetNumberField(TEXT("ias_kmh"), IasKmhVal) && FMath::IsFinite(IasKmhVal);
+	const bool bHasVtMps  = Root->TryGetNumberField(TEXT("vt_mps"), VtMpsVal) && FMath::IsFinite(VtMpsVal);
+	if (bHasIasKmh)
+	{
+		LatestPacket.AirspeedKmh = static_cast<float>(IasKmhVal);
+		LatestPacket.AirspeedMps = bHasVtMps ? static_cast<float>(VtMpsVal) : (LatestPacket.AirspeedKmh / 3.6f);
+	}
+	else if (bHasVtMps)
+	{
+		LatestPacket.AirspeedMps = static_cast<float>(VtMpsVal);
+		LatestPacket.AirspeedKmh = LatestPacket.AirspeedMps * 3.6f;
+	}
+
 	LatestPacket.AccelXG      = ReadFloat(TEXT("nx"), LatestPacket.AccelXG);
 	LatestPacket.AccelYG      = ReadFloat(TEXT("ny"), LatestPacket.AccelYG);
 	LatestPacket.LoadFactorG  = ReadFloat(TEXT("nz"), LatestPacket.LoadFactorG);
@@ -323,10 +434,22 @@ bool ATalonFlightBridgeActor::ApplyFlightPacketJson(const FString& JsonPayload)
 	LatestPacket.BetaDeg      = ReadFloat(TEXT("beta"), LatestPacket.BetaDeg);
 	LatestPacket.BaroPressurePa = ReadFloat(TEXT("baro_pa"), LatestPacket.BaroPressurePa);
 	LatestPacket.DynamicPressurePa = ReadFloat(TEXT("qbar_pa"), LatestPacket.DynamicPressurePa);
-	LatestPacket.PropRPM      = ReadFloat(TEXT("rpm"), LatestPacket.PropRPM);
 	LatestPacket.ThrustN      = ReadFloat(TEXT("thrust_n"), LatestPacket.ThrustN);
 	LatestPacket.ShaftPowerW  = ReadFloat(TEXT("power_w"), LatestPacket.ShaftPowerW);
 	LatestPacket.ThrottleNorm = FMath::Clamp(ReadFloat(TEXT("thr"), LatestPacket.ThrottleNorm), 0.0f, 1.0f);
+
+	double RpmVal = 0.0;
+	const bool bHasRpm = Root->TryGetNumberField(TEXT("rpm"), RpmVal) && FMath::IsFinite(RpmVal);
+	if (bHasRpm && (RpmVal > 0.1 || LatestPacket.ThrottleNorm <= 0.02f))
+	{
+		LatestPacket.PropRPM = static_cast<float>(FMath::Max(0.0, RpmVal));
+	}
+	else
+	{
+		// Fallback for MAVROS/ArduPlane setups without an RPM sensor so the propeller still spins visually
+		LatestPacket.PropRPM = LatestPacket.ThrottleNorm * 9230.0f;
+	}
+
 	LatestPacket.AileronCmd   = FMath::Clamp(ReadFloat(TEXT("ail"), LatestPacket.AileronCmd), -1.0f, 1.0f);
 	LatestPacket.ElevatorCmd  = FMath::Clamp(ReadFloat(TEXT("elev"), LatestPacket.ElevatorCmd), -1.0f, 1.0f);
 	LatestPacket.RudderCmd    = FMath::Clamp(ReadFloat(TEXT("rud"), LatestPacket.RudderCmd), -1.0f, 1.0f);
@@ -341,21 +464,21 @@ bool ATalonFlightBridgeActor::ApplyFlightPacketJson(const FString& JsonPayload)
 		LatestPacket.Phase = PhaseStr.ToUpper();
 	}
 
-	// JSBSim NED (m) -> UE Left-Handed World (cm): X = North, Y = East, Z = AltAGL
+	// JSBSim/MAVROS local frame (m) -> UE Left-Handed World (cm): X = North, Y = East, Z = AltAGL
 	const FVector NewAnchor = OriginWorldCm + FVector(
 		static_cast<double>(LatestPacket.NorthM) * 100.0,
 		static_cast<double>(LatestPacket.EastM) * 100.0,
 		static_cast<double>(LatestPacket.AltAglM) * 100.0);
 
-	// Prefer explicit NED velocity from JSBSim; fall back to finite difference if absent (e.g. legacy packets)
+	// Prefer explicit velocity from JSBSim/MAVROS; fall back to finite difference if absent
 	double VnVal = 0.0, VeVal = 0.0, VuVal = 0.0;
-	const bool bHasVel = Root->TryGetNumberField(TEXT("vn"), VnVal)
-		&& Root->TryGetNumberField(TEXT("ve"), VeVal)
-		&& Root->TryGetNumberField(TEXT("vu"), VuVal);
+	const bool bHasVel = Root->TryGetNumberField(TEXT("vn"), VnVal) && FMath::IsFinite(VnVal)
+		&& Root->TryGetNumberField(TEXT("ve"), VeVal) && FMath::IsFinite(VeVal)
+		&& Root->TryGetNumberField(TEXT("vu"), VuVal) && FMath::IsFinite(VuVal);
 
-	const float SimDt = LatestPacket.SimTimeSec - PrevSimTime;
+	const double SimDt = NormalizedSimTime - PrevSimTime;
 	const bool bTeleportReset = !bRenderPoseInitialized
-		|| (bHadPrevious && (SimDt < -0.05f || FVector::DistSquared(NewAnchor, RenderAircraftLoc) > (2500.0 * 2500.0)));
+		|| (bHadPrevious && (SimDt < -0.05 || FVector::DistSquared(NewAnchor, RenderAircraftLoc) > (2500.0 * 2500.0)));
 
 	if (bHasVel)
 	{
@@ -363,10 +486,15 @@ bool ATalonFlightBridgeActor::ApplyFlightPacketJson(const FString& JsonPayload)
 		LatestPacket.VelEastMps  = static_cast<float>(VeVal);
 		LatestPacket.VelUpMps    = static_cast<float>(VuVal);
 		PacketVelCmPerSec = FVector(VnVal * 100.0, VeVal * 100.0, VuVal * 100.0);
+		if (!bHasIasKmh && !bHasVtMps)
+		{
+			LatestPacket.AirspeedMps = static_cast<float>(FMath::Sqrt(VnVal * VnVal + VeVal * VeVal + VuVal * VuVal));
+			LatestPacket.AirspeedKmh = LatestPacket.AirspeedMps * 3.6f;
+		}
 	}
-	else if (bHadPrevious && !bTeleportReset && SimDt > 0.001f && SimDt < 0.25f)
+	else if (bHadPrevious && !bTeleportReset && SimDt > 0.001 && SimDt < 0.25)
 	{
-		PacketVelCmPerSec = (NewAnchor - PrevAnchor) / static_cast<double>(SimDt);
+		PacketVelCmPerSec = (NewAnchor - PrevAnchor) / SimDt;
 	}
 	else
 	{
@@ -511,14 +639,16 @@ void ATalonFlightBridgeActor::Tick(float DeltaSeconds)
 		ResolveSceneActors();
 	}
 
-	// Drain all queued UDP packets and apply the most recent frame (zero latency buildup)
+	// Drain queued UDP packets (capped per tick so a flood can never block the game loop)
 	bool bGotNewPacket = false;
 	FString LatestJson;
 	if (UdpSocket)
 	{
+		constexpr int32 MaxPacketsPerTick = 128;
+		int32 PacketsDrained = 0;
 		uint32 PendingSize = 0;
 		TArray<uint8> RecvBuf;
-		while (UdpSocket->HasPendingData(PendingSize))
+		while (PacketsDrained < MaxPacketsPerTick && UdpSocket->HasPendingData(PendingSize))
 		{
 			const int32 ReadCap = FMath::Clamp(static_cast<int32>(PendingSize) + 1, 256, 8192);
 			RecvBuf.SetNumUninitialized(ReadCap);
@@ -528,6 +658,7 @@ void ATalonFlightBridgeActor::Tick(float DeltaSeconds)
 				RecvBuf[BytesRead] = 0;
 				LatestJson = FString(UTF8_TO_TCHAR(reinterpret_cast<const char*>(RecvBuf.GetData())));
 				bGotNewPacket = true;
+				++PacketsDrained;
 			}
 			else
 			{
@@ -536,11 +667,8 @@ void ATalonFlightBridgeActor::Tick(float DeltaSeconds)
 		}
 	}
 
-	if (bGotNewPacket)
-	{
-		ApplyFlightPacketJson(LatestJson);
-	}
-	else if (bBridgeConnected)
+	const bool bAppliedValidPacket = bGotNewPacket && ApplyFlightPacketJson(LatestJson);
+	if (!bAppliedValidPacket && bBridgeConnected)
 	{
 		TimeSinceLastPacketSec += DeltaSeconds;
 		if (UWorld* World = GetWorld())

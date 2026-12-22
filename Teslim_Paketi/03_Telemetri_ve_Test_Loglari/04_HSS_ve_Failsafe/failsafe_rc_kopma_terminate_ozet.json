@@ -1,0 +1,97 @@
+{
+  "session": "hss_failsafe_rc_terminate_seed42_20261216_001217",
+  "map": "L_FailsafeTest",
+  "scenario": "failsafe_rc_terminate",
+  "seed": 42,
+  "wind_mps": 0.0,
+  "duration_sec": 35.0,
+  "hss_zone_source": "mock_competition_server",
+  "physics_source": "JSBSim_6DoF_talon1400",
+  "zones": [
+    {
+      "id": "hss_1",
+      "type": "HSS",
+      "n": 240.0,
+      "e": 60.0,
+      "radius_m": 50.0,
+      "pre_warning_sec": 0.0,
+      "activate_sec": 5.0,
+      "deactivate_sec": 120.0
+    }
+  ],
+  "metrics": {
+    "hss_violation_sec": 0.0,
+    "hss_penalty_pts": 0.0,
+    "hss_forced_landing": false,
+    "min_active_clearance_m": 46.08,
+    "hss_avoid_time_sec": 9.06,
+    "geofence_breach_count": 1,
+    "geofence_max_breach_sec": 2.22,
+    "geofence_penalty_pts": 0.0,
+    "geofence_disqualified": false,
+    "geofence_guard_activations": 0,
+    "telemetry_drop_count": 0,
+    "telemetry_missing_total_sec": 0.0,
+    "telemetry_expulsion_penalty_pts": 0.0,
+    "telemetry_forced_landing_required": false,
+    "rtl_activated": false,
+    "rtl_reached_home_orbit": false,
+    "rtl_orbit_hold_sec": 0.0,
+    "terminate_verified": true,
+    "termination_commands": {
+      "throttle": 0.0,
+      "elevator": -1.0,
+      "rudder": -1.0,
+      "aileron": 1.0
+    },
+    "false_detections_rejected": 0,
+    "false_locks_sent": 0,
+    "target_loss_fallback_verified": false,
+    "watchdog_triggered": false,
+    "min_alt_m": 3.49,
+    "max_alt_m": 100.03,
+    "min_nz_g": 0.78,
+    "max_nz_g": 2.26,
+    "total_penalty_pts": 0.0
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "mode": "AUTONOMOUS_PATROL",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 4.0,
+      "mode": "MANUAL_FLIGHT",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 6.65,
+      "mode": "HSS_AVOID",
+      "reason": "HSS_NO_FLY_ZONE"
+    },
+    {
+      "t": 15.71,
+      "mode": "MANUAL_FLIGHT",
+      "reason": "NOMINAL"
+    },
+    {
+      "t": 18.0,
+      "mode": "FLIGHT_TERMINATE",
+      "reason": "MANUAL_RC_LOSS_10.0s"
+    },
+    {
+      "t": 26.25,
+      "mode": "TERMINATE_ALTITUDE_FLOOR",
+      "reason": "alt=3.5m; ground impact not modeled"
+    }
+  ],
+  "judge_events": [
+    {
+      "t": 24.04,
+      "event": "GEOFENCE_BREACH_START",
+      "reason": "ALT_MIN_BOUND",
+      "count": 1
+    }
+  ]
+}
