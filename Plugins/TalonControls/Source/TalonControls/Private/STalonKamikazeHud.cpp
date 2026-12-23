@@ -452,6 +452,13 @@ void STalonKamikazeHudPanel::Construct(const FArguments& InArgs)
 							TalonOsdStyle::BtnIdle)
 					]
 				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
+				[
+					TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
+						TAttribute<FText>::CreateSP(this, &STalonKamikazeHudPanel::GetDetectorModeBtnText),
+						FOnClicked::CreateSP(this, &STalonKamikazeHudPanel::OnToggleDetectorModeClicked),
+						TAttribute<FSlateColor>::CreateSP(this, &STalonKamikazeHudPanel::GetDetectorModeBtnColor))
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
 				[
 					SNew(SHorizontalBox)
@@ -672,6 +679,21 @@ FSlateColor STalonKamikazeHudPanel::GetJsbsimBtnColor() const
 		? TalonOsdStyle::BtnGreen : TalonOsdStyle::BtnActive;
 }
 
+FText STalonKamikazeHudPanel::GetDetectorModeBtnText() const
+{
+	if (Manager.IsValid() && Manager->IsExternalQrDetectorMode())
+	{
+		return FText::FromString(FString::Printf(TEXT("Detector: EXT AI (UDP %d)"), Manager->GetExternalQrDetPort()));
+	}
+	return FText::FromString(TEXT("Detector: Built-in QR"));
+}
+
+FSlateColor STalonKamikazeHudPanel::GetDetectorModeBtnColor() const
+{
+	return (Manager.IsValid() && Manager->IsExternalQrDetectorMode())
+		? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
+}
+
 FSlateColor STalonKamikazeHudPanel::GetPresetBtnColor(ETalonKamikazeScenarioPreset Preset) const
 {
 	return (Manager.IsValid() && Manager->GetScenarioPreset() == Preset)
@@ -692,6 +714,7 @@ FReply STalonKamikazeHudPanel::OnCycleCameraClicked() { if (Manager.IsValid()) M
 FReply STalonKamikazeHudPanel::OnToggleToolsClicked() { if (Manager.IsValid()) Manager->ToggleToolsDrawer(); return FReply::Handled(); }
 FReply STalonKamikazeHudPanel::OnToggleHudClicked()   { if (Manager.IsValid()) Manager->ToggleHudVisibility(); return FReply::Handled(); }
 FReply STalonKamikazeHudPanel::OnToggleJsbsimClicked(){ if (Manager.IsValid()) Manager->ToggleLiveJsbsimProcess(); return FReply::Handled(); }
+FReply STalonKamikazeHudPanel::OnToggleDetectorModeClicked(){ if (Manager.IsValid()) Manager->ToggleDetectorSourceMode(); return FReply::Handled(); }
 FReply STalonKamikazeHudPanel::OnSelectPresetClicked(ETalonKamikazeScenarioPreset Preset) { if (Manager.IsValid()) Manager->SelectScenarioPreset(Preset); return FReply::Handled(); }
 FReply STalonKamikazeHudPanel::OnToggleWallsClicked()  { if (Manager.IsValid()) Manager->Toggle45DegWalls(); return FReply::Handled(); }
 FReply STalonKamikazeHudPanel::OnToggleReticleClicked(){ if (Manager.IsValid()) Manager->ToggleReticleOverlay(); return FReply::Handled(); }

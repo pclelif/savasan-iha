@@ -64,6 +64,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") ETalonRtpEncoder RtpEncoder = ETalonRtpEncoder::Auto;
 	/** Optional extra "ip:port" RTP targets (e.g. "127.0.0.1:5600" for simultaneous QGC/VLC via single-encode tee). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") TArray<FString> ExtraRtpTargets;
+	/** Automatically mirror RTP/UDP stream to 127.0.0.1:<RtpTargetPort> (single-encode tee) for same-PC AI / VLC tests. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") bool bAlsoStreamToLocalhost = true;
 	/** Optional explicit ffmpeg executable path; auto-discovered from Sim/bin, PATH, and standard install folders when empty. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|CameraStream|RTP") FString FfmpegExecutablePath;
 	/** Write a live SDP file to Saved/talon_h264_rtp.sdp so VLC/FFplay can open the stream directly. */

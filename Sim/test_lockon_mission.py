@@ -21,7 +21,7 @@ ROOT = os.path.dirname(SIM_DIR)
 sys.path.insert(0, SIM_DIR)
 sys.path.insert(0, os.path.join(SIM_DIR, "tools"))
 
-from vision_detector import KtrClassicCvDetector
+from vision_detector import KtrClassicCvDetector, build_tile_rois
 from lockon_judge import CompetitionJudgeEvaluator, LockOnStateMachine
 import lockon_mission_runner as runner
 import analyze_lockon_log as analyzer
@@ -130,12 +130,110 @@ def test_cv_on_unreal_renders():
         assert res_tile.scan_grid == grid_spec and res_tile.scan_tile_count == expected_n
         assert abs(res_tile.center_uv[0] - 0.781) < 0.02 and abs(res_tile.center_uv[1] - 0.281) < 0.02
 
-    # Verify round-robin tile cursor advances across missed frames on empty sky
+    # Verify 20% overlap + center-out ordering on 3x3 grid
+    rois_3x3 = build_tile_rois(3, 3, overlap=0.20, center_out=True)
+    assert len(rois_3x3) == 9
+    expected_tile_w = 1.0 / (3.0 - 2.0 * 0.20)  # 1 / 2.6 = 0.384615...
+    assert abs((rois_3x3[0][2] - rois_3x3[0][0]) - expected_tile_w) < 1e-4, "3x3 20% overlap width mismatch"
+    c0_u = 0.5 * (rois_3x3[0][0] + rois_3x3[0][2])
+    c0_v = 0.5 * (rois_3x3[0][1] + rois_3x3[0][3])
+    assert abs(c0_u - 0.5) < 1e-4 and abs(c0_v - 0.5) < 1e-4, f"Tile 0 must be center (0.5,0.5), got ({c0_u},{c0_v})"
+
+    # Verify SEARCH cycle: 1 Full Frame (-1) + 9 center-out tiles (0..8)
     empty_sky = np.full((960, 1280, 3), (120, 165, 215), dtype=np.uint8)
-    det_rr = KtrClassicCvDetector(tile_grid=(3, 3), tiles_per_frame=1)
-    seen_indices = [det_rr.detect_rgb(empty_sky, desired_target="rival_1").scan_tile_idx for _ in range(9)]
-    assert seen_indices == list(range(9)), f"Expected 0..8 tile sweep, got {seen_indices}"
-    print("  PASSED: Real UE5 IMX477 CV + adaptive 2x2/3x3/4x3 tiled search verified.")
+    det_rr = KtrClassicCvDetector(tile_grid=(3, 3), tile_overlap=0.20, tiles_per_frame=1)
+    seen_steps = [det_rr.detect_rgb(empty_sky, desired_target="rival_1") for _ in range(10)]
+    seen_indices = [r.scan_tile_idx for r in seen_steps]
+    assert seen_indices == [-1] + list(range(9)), f"Expected 1 Full + 9 Tiles [-1,0..8], got {seen_indices}"
+    assert seen_steps[0].scan_mode == "FULL" and seen_steps[1].scan_mode == "TILE_3X3"
+
+    # Verify TRACK dynamic ROI_ZOOM (<= 22% target) and FULL (> 22% target)
+    small_sky = np.full((480, 640, 3), (120, 165, 215), dtype=np.uint8)
+    small_sky[220:260, 295:345] = (232, 42, 46)  # ~7.8% width target
+    det_roi = KtrClassicCvDetector(tile_grid=(3, 3), tile_overlap=0.20, tiles_per_frame=1)
+    r_first = det_roi.detect_rgb(small_sky, desired_target="rival_1")
+    r_second = det_roi.detect_rgb(small_sky, desired_target="rival_1")
+    assert r_first.detected and r_second.detected, "Failed to track small target across frames"
+    assert r_second.scan_mode == "ROI_ZOOM", f"Expected ROI_ZOOM on tracked <=22% target, got {r_second.scan_mode}"
+
+    large_sky = np.full((480, 640, 3), (120, 165, 215), dtype=np.uint8)
+    large_sky[160:320, 220:420] = (232, 42, 46)  # ~31% width (> 22%)
+    r_large1 = det_roi.detect_rgb(large_sky, desired_target="rival_1")
+    r_large2 = det_roi.detect_rgb(large_sky, desired_target="rival_1")
+    assert r_large1.detected and r_large2.detected and r_large2.scan_mode == "FULL", (
+        f"Expected FULL on >22% target, got {r_large2.scan_mode}"
+    )
+    print("  PASSED: Real UE5 IMX477 CV + 20% center-out 1+9 SEARCH + ROI_ZOOM / >22% FULL verified.")
+
+
+def test_external_ai_udp5512_interface():
+    print("[2.5/4] Testing External AI UDP 5512 receiver & JSON parser (ah_box_uv, bbox_uv, ROI_ZOOM, TILE_3X3)...")
+    import socket
+    import threading
+    import time
+
+    # Use an ephemeral high test port so we never collide with a live session
+    test_port = 15512
+    shared = {}
+    stop_evt = threading.Event()
+    listener = runner.UdpJsonListener(test_port, shared, "external_det", stop_evt)
+    listener.start()
+    time.sleep(0.05)
+
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # Case 1: Standard ah_box_uv + ROI_ZOOM
+        pkt1 = {
+            "detector_source": "yolov8n_uav",
+            "target_id": "rival_1",
+            "detected": True,
+            "confidence": 0.92,
+            "latency_ms": 18.5,
+            "ah_box_uv": [0.46, 0.44, 0.54, 0.52],
+            "scan_mode": "ROI_ZOOM",
+            "scan_grid": [1, 1],
+            "scan_tile_idx": 0,
+            "scan_tile_count": 1,
+            "scan_tile_uv": [0.32, 0.30, 0.68, 0.66],
+        }
+        tx.sendto(json.dumps(pkt1).encode("utf-8"), ("127.0.0.1", test_port))
+        time.sleep(0.05)
+        res1 = runner.parse_external_detection_packet(shared["external_det"], "rival_1")
+        assert res1.detected and res1.detector_source == "yolov8n_uav" and res1.scan_mode == "ROI_ZOOM"
+        assert abs(res1.bbox_w_pct - 8.0) < 1e-3 and abs(res1.scan_tile_uv[0] - 0.32) < 1e-4
+
+        # Case 2: Fallback bbox_uv + out-of-range clamping
+        pkt2 = {
+            "detector_source": "yolov8n_ncnn",
+            "detected": True,
+            "bbox_uv": [0.60, -0.05, 0.40, 1.05],
+            "scan_mode": "FULL",
+        }
+        tx.sendto(json.dumps(pkt2).encode("utf-8"), ("127.0.0.1", test_port))
+        time.sleep(0.05)
+        res2 = runner.parse_external_detection_packet(shared["external_det"], "rival_2")
+        assert res2.detected and res2.target_id == "rival_2"
+        assert res2.ah_box_uv == (0.40, 0.0, 0.60, 1.0) and res2.scan_mode == "FULL"
+
+        # Case 3: SEARCH miss with TILE_3X3
+        pkt3 = {
+            "detector_source": "yolov8n_uav",
+            "detected": False,
+            "scan_mode": "TILE_3X3",
+            "scan_grid": [3, 3],
+            "scan_tile_idx": 0,
+            "scan_tile_count": 9,
+            "scan_tile_uv": [0.3077, 0.3077, 0.6923, 0.6923],
+        }
+        tx.sendto(json.dumps(pkt3).encode("utf-8"), ("127.0.0.1", test_port))
+        time.sleep(0.05)
+        res3 = runner.parse_external_detection_packet(shared["external_det"], "rival_1")
+        assert (not res3.detected) and res3.scan_mode == "TILE_3X3" and res3.scan_grid == (3, 3) and res3.scan_tile_idx == 0
+    finally:
+        tx.close()
+        stop_evt.set()
+        listener.join(timeout=1.0)
+    print("  PASSED: External AI UDP 5512 listener & JSON contract verified.")
 
 
 def _make_args(**kw):
@@ -184,5 +282,6 @@ def test_headless_multi_jsbsim_missions():
 if __name__ == "__main__":
     test_judge_rules()
     test_cv_on_unreal_renders()
+    test_external_ai_udp5512_interface()
     test_headless_multi_jsbsim_missions()
     print("\nALL LOCK-ON MISSION VERIFICATION CHECKS PASSED!")

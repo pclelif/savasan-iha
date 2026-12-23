@@ -106,6 +106,8 @@ private:
 	// Drawer buttons
 	FText GetJsbsimBtnText() const;
 	FSlateColor GetJsbsimBtnColor() const;
+	FText GetDetectorModeBtnText() const;
+	FSlateColor GetDetectorModeBtnColor() const;
 	FSlateColor GetPresetBtnColor(ETalonKamikazeScenarioPreset Preset) const;
 	FSlateColor GetToggleColor(bool bOn) const;
 	FText GetWallsBtnText() const;
@@ -118,6 +120,7 @@ private:
 	FReply OnToggleToolsClicked();
 	FReply OnToggleHudClicked();
 	FReply OnToggleJsbsimClicked();
+	FReply OnToggleDetectorModeClicked();
 	FReply OnSelectPresetClicked(ETalonKamikazeScenarioPreset Preset);
 	FReply OnToggleWallsClicked();
 	FReply OnToggleReticleClicked();

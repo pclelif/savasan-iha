@@ -89,6 +89,8 @@ private:
 	FText GetRival2ToggleText() const;
 	FText GetJsbsimBtnText() const;
 	FSlateColor GetJsbsimBtnColor() const;
+	FText GetDetectorModeBtnText() const;
+	FSlateColor GetDetectorModeBtnColor() const;
 	FText GetPauseBtnText() const;
 	FSlateColor GetPauseBtnColor() const;
 	FText GetReticleBtnText() const;
@@ -109,6 +111,7 @@ private:
 	FReply OnToggleTrailsClicked();
 	FReply OnToggleRival2Clicked();
 	FReply OnToggleJsbsimClicked();
+	FReply OnToggleDetectorModeClicked();
 	FReply OnTogglePauseClicked();
 	FReply OnResetFlightClicked();
 	FReply OnCapture4KClicked();

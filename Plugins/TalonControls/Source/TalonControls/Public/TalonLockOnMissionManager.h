@@ -215,6 +215,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") int32 GroundTruthTxPort = 5507;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") bool bEnableGroundTruthUdpOut = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") float ConnectionTimeoutSec = 1.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") bool bUseExternalAiDetector = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") int32 ExternalAiDetPort = 5512;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Simulation") bool bAutoStartJsbsimOnPlay = true;
 
 	// IMX477 Optical parameters (matching BP_IMX477CameraRig)
@@ -248,6 +250,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleStandbyPreviewMotion();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ResetBuiltinFlight();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleLiveJsbsimProcess();
+	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void ToggleDetectorSourceMode();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") FString CaptureFullResRawSnapshot();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") void FinishPendingShaderCompilation();
 	UFUNCTION(BlueprintCallable, Category="Talon|LockOn") FTalonLockOnSnapshot ComputeSnapshotNow();
@@ -269,6 +272,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsFlightTrailsVisible() const { return bShowFlightTrails; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsStandbyPreviewMoving() const { return bStandbyPreviewMoving; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsLiveJsbsimProcessRunning() const;
+	UFUNCTION(BlueprintPure, Category="Talon|LockOn") bool IsExternalAiDetectorMode() const { return bUseExternalAiDetector; }
+	UFUNCTION(BlueprintPure, Category="Talon|LockOn") int32 GetExternalAiDetPort() const { return ExternalAiDetPort; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") FTalonLockOnSnapshot GetLatestSnapshot() const { return LatestSnapshot; }
 	UFUNCTION(BlueprintPure, Category="Talon|LockOn") FString GetLastStatusMessage() const { return LastStatusMessage; }
 	AActor* GetRivalActorById(const FString& RivalId) const;

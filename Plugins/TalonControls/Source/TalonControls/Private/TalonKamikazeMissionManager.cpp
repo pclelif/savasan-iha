@@ -539,7 +539,9 @@ void ATalonKamikazeMissionManager::ToggleLiveJsbsimProcess()
 
 	TrailPtsCm.Reset();
 	TrailNedPtsM.Reset();
-	const FString Args = FString::Printf(TEXT("\"%s\" --scenario %s --duration 48"), *ScriptPath, *ScenArg);
+	const FString Args = bUseExternalQrDetector
+		? FString::Printf(TEXT("\"%s\" --scenario %s --duration 48 --detector external --external-det-port %d"), *ScriptPath, *ScenArg, ExternalQrDetPort)
+		: FString::Printf(TEXT("\"%s\" --scenario %s --duration 48 --detector vision"), *ScriptPath, *ScenArg);
 	LiveRunnerProc = FPlatformProcess::CreateProc(*PyExe, *Args, true, true, true, nullptr, 0, *ProjDir, nullptr);
 	if (!LiveRunnerProc.IsValid())
 	{
@@ -547,7 +549,18 @@ void ATalonKamikazeMissionManager::ToggleLiveJsbsimProcess()
 	}
 	else
 	{
-		UE_LOG(LogTemp, Log, TEXT("KAMIKAZE: Started JSBSim 6-DoF runner (%s)"), *ScenArg);
+		UE_LOG(LogTemp, Log, TEXT("KAMIKAZE: Started JSBSim 6-DoF runner (%s, detector=%s)"),
+			*ScenArg, bUseExternalQrDetector ? TEXT("external") : TEXT("vision"));
+	}
+}
+
+void ATalonKamikazeMissionManager::ToggleDetectorSourceMode()
+{
+	bUseExternalQrDetector = !bUseExternalQrDetector;
+	if (IsLiveJsbsimProcessRunning())
+	{
+		StopLiveJsbsimProcess();
+		ToggleLiveJsbsimProcess();
 	}
 }
 

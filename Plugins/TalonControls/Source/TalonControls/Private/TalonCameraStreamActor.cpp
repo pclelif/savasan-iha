@@ -1207,6 +1207,10 @@ void ATalonCameraStreamActor::Tick(float DeltaSeconds)
 		RtpCfg.PacketSizeBytes = FMath::Clamp(RtpPacketSizeBytes, 512, 1400);
 		RtpCfg.EncoderPref = RtpEncoder;
 		RtpCfg.ExtraTargets = ExtraRtpTargets;
+		if (bAlsoStreamToLocalhost && RtpCfg.TargetIp != TEXT("127.0.0.1"))
+		{
+			RtpCfg.ExtraTargets.AddUnique(FString::Printf(TEXT("127.0.0.1:%d"), RtpCfg.TargetPort));
+		}
 		RtpCfg.ExplicitFfmpegPath = FfmpegExecutablePath;
 		RtpCfg.bWriteSdpFile = bWriteSdpFile;
 		if (bWriteSdpFile)

@@ -78,8 +78,16 @@ def parse_tile_grid(spec: str) -> Tuple[int, int]:
     return (3, 3)
 
 
-def build_tile_rois(cols: int, rows: int, overlap: float = 0.16) -> List[Tuple[float, float, float, float]]:
-    """Build overlapping normalized [u0, v0, u1, v1] tile ROIs covering [0..1] x [0..1]."""
+def build_tile_rois(
+    cols: int,
+    rows: int,
+    overlap: float = 0.20,
+    center_out: bool = True,
+) -> List[Tuple[float, float, float, float]]:
+    """
+    Build overlapping normalized [u0, v0, u1, v1] tile ROIs covering [0..1] x [0..1].
+    When center_out=True, orders tiles from frame center outward (AI round-robin order).
+    """
     if cols <= 1 and rows <= 1:
         return [(0.0, 0.0, 1.0, 1.0)]
     ov = max(0.0, min(0.45, overlap))
@@ -87,15 +95,36 @@ def build_tile_rois(cols: int, rows: int, overlap: float = 0.16) -> List[Tuple[f
     tile_h = 1.0 / (rows - (rows - 1) * ov)
     step_u = (1.0 - tile_w) / max(1, cols - 1) if cols > 1 else 0.0
     step_v = (1.0 - tile_h) / max(1, rows - 1) if rows > 1 else 0.0
-    rois: List[Tuple[float, float, float, float]] = []
+    indexed_rois: List[Tuple[float, int, int, Tuple[float, float, float, float]]] = []
     for r in range(rows):
         v0 = max(0.0, min(1.0 - tile_h, r * step_v))
         v1 = min(1.0, v0 + tile_h)
+        cy = 0.5 * (v0 + v1)
         for c in range(cols):
             u0 = max(0.0, min(1.0 - tile_w, c * step_u))
             u1 = min(1.0, u0 + tile_w)
-            rois.append((u0, v0, u1, v1))
-    return rois
+            cx = 0.5 * (u0 + u1)
+            dist2 = (cx - 0.5) ** 2 + (cy - 0.5) ** 2
+            indexed_rois.append((round(dist2, 6), r, c, (u0, v0, u1, v1)))
+    if center_out:
+        indexed_rois.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in indexed_rois]
+
+
+def build_dynamic_roi_zoom(
+    center_uv: Tuple[float, float],
+    target_max_pct: float,
+    min_roi_span: float = 0.30,
+    max_roi_span: float = 0.58,
+) -> Tuple[float, float, float, float]:
+    """Compute a dynamic normalized ROI_ZOOM crop around a tracked target center."""
+    cx = max(0.0, min(1.0, float(center_uv[0])))
+    cy = max(0.0, min(1.0, float(center_uv[1])))
+    span = max(min_roi_span, min(max_roi_span, (max(2.0, float(target_max_pct)) / 100.0) * 3.0))
+    half = 0.5 * span
+    u0 = max(0.0, min(1.0 - span, cx - half))
+    v0 = max(0.0, min(1.0 - span, cy - half))
+    return (u0, v0, min(1.0, u0 + span), min(1.0, v0 + span))
 
 
 @dataclass
@@ -240,8 +269,11 @@ class KtrClassicCvDetector:
         pred_k: float = 1.5,
         box_pad_uv: float = 0.008,
         tile_grid: Tuple[int, int] = (3, 3),
-        tile_overlap: float = 0.16,
+        tile_overlap: float = 0.20,
         tiles_per_frame: int = 2,
+        center_out: bool = True,
+        roi_zoom_max_pct: float = 22.0,
+        search_include_full: bool = True,
     ):
         self.proc_w = proc_width
         self.proc_h = proc_height
@@ -254,10 +286,18 @@ class KtrClassicCvDetector:
         self.tile_grid = (max(1, int(tile_grid[0])), max(1, int(tile_grid[1])))
         self.tile_overlap = float(tile_overlap)
         self.tiles_per_frame = int(tiles_per_frame)
-        self._tile_rois = build_tile_rois(self.tile_grid[0], self.tile_grid[1], self.tile_overlap)
+        self.center_out = bool(center_out)
+        self.roi_zoom_max_pct = float(roi_zoom_max_pct)
+        self.search_include_full = bool(search_include_full)
+        self._tile_rois = build_tile_rois(
+            self.tile_grid[0], self.tile_grid[1], self.tile_overlap, center_out=self.center_out
+        )
         self._tile_cursor = 0
+        self._search_step = 0
 
         self._prev_center: Optional[Tuple[float, float]] = None
+        self._prev_vel: Tuple[float, float] = (0.0, 0.0)
+        self._prev_max_pct: float = 0.0
         self._prev_target_id: Optional[str] = None
         self._streak_frames: int = 0
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)) if HAS_CV2 else None
@@ -269,14 +309,20 @@ class KtrClassicCvDetector:
             self.tile_overlap = float(overlap)
         if tiles_per_frame is not None:
             self.tiles_per_frame = int(tiles_per_frame)
-        self._tile_rois = build_tile_rois(self.tile_grid[0], self.tile_grid[1], self.tile_overlap)
+        self._tile_rois = build_tile_rois(
+            self.tile_grid[0], self.tile_grid[1], self.tile_overlap, center_out=self.center_out
+        )
         self._tile_cursor = 0
+        self._search_step = 0
 
     def reset(self):
         self._prev_center = None
+        self._prev_vel = (0.0, 0.0)
+        self._prev_max_pct = 0.0
         self._prev_target_id = None
         self._streak_frames = 0
         self._tile_cursor = 0
+        self._search_step = 0
 
     def _preprocess_rgb(self, rgb_u8: np.ndarray) -> np.ndarray:
         """Resize to processing resolution, apply Gaussian blur & CLAHE/contrast enhancement."""
@@ -406,6 +452,46 @@ class KtrClassicCvDetector:
 
         return candidates
 
+    def _detect_in_crop_roi(
+        self,
+        raw_rgb_u8: np.ndarray,
+        desired_target: str,
+        roi_uv: Tuple[float, float, float, float],
+    ) -> Tuple[List[CandidateBox], Tuple[float, float, float, float]]:
+        """Run native-resolution segmentation inside a normalized [u0, v0, u1, v1] crop."""
+        h_raw, w_raw = raw_rgb_u8.shape[:2]
+        u0, v0, u1, v1 = roi_uv
+        x0 = max(0, min(w_raw - 2, int(round(u0 * w_raw))))
+        y0 = max(0, min(h_raw - 2, int(round(v0 * h_raw))))
+        x1 = max(x0 + 2, min(w_raw, int(round(u1 * w_raw))))
+        y1 = max(y0 + 2, min(h_raw, int(round(v1 * h_raw))))
+        tile_rgb = raw_rgb_u8[y0:y1, x0:x1, :]
+        if tile_rgb.size == 0:
+            return [], roi_uv
+
+        th, tw = tile_rgb.shape[:2]
+        if tw > 640 or th > 480:
+            scale = min(640.0 / tw, 480.0 / th)
+            nw, nh = max(32, int(round(tw * scale))), max(24, int(round(th * scale)))
+            if HAS_CV2:
+                tile_rgb = cv2.resize(tile_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
+            else:
+                tile_rgb = np.asarray(
+                    Image.fromarray(tile_rgb).resize((nw, nh), Image.Resampling.BILINEAR),
+                    dtype=np.uint8,
+                )
+
+        exact_roi = (x0 / float(w_raw), y0 / float(h_raw), x1 / float(w_raw), y1 / float(h_raw))
+        cands = self._segment_rivals(
+            tile_rgb,
+            desired_target=desired_target,
+            roi_uv=exact_roi,
+            downsample=1,
+            min_pixels=4,
+            min_box_uv=0.0025,
+        )
+        return cands, exact_roi
+
     def _run_tiled_search(
         self,
         raw_rgb_u8: np.ndarray,
@@ -414,9 +500,8 @@ class KtrClassicCvDetector:
         """
         SAHI-style adaptive tiled search on full-resolution raw pixels when full-frame
         detection misses a distant/small aircraft. Scans `tiles_per_frame` overlapping
-        tiles per call (or all tiles when `tiles_per_frame <= 0`).
+        center-out tiles per call (or all tiles when `tiles_per_frame <= 0`).
         """
-        h_raw, w_raw = raw_rgb_u8.shape[:2]
         n_tiles = len(self._tile_rois)
         budget = n_tiles if self.tiles_per_frame <= 0 else min(n_tiles, self.tiles_per_frame)
 
@@ -431,37 +516,8 @@ class KtrClassicCvDetector:
             last_idx = idx
             last_roi = roi
 
-            u0, v0, u1, v1 = roi
-            x0 = max(0, min(w_raw - 2, int(round(u0 * w_raw))))
-            y0 = max(0, min(h_raw - 2, int(round(v0 * h_raw))))
-            x1 = max(x0 + 2, min(w_raw, int(round(u1 * w_raw))))
-            y1 = max(y0 + 2, min(h_raw, int(round(v1 * h_raw))))
-            tile_rgb = raw_rgb_u8[y0:y1, x0:x1, :]
-            if tile_rgb.size == 0:
-                continue
-
-            # Keep native tile resolution (cap only extreme >640px tiles so 4K frames stay fast)
-            th, tw = tile_rgb.shape[:2]
-            if tw > 640 or th > 480:
-                scale = min(640.0 / tw, 480.0 / th)
-                nw, nh = max(32, int(round(tw * scale))), max(24, int(round(th * scale)))
-                if HAS_CV2:
-                    tile_rgb = cv2.resize(tile_rgb, (nw, nh), interpolation=cv2.INTER_AREA)
-                else:
-                    tile_rgb = np.asarray(
-                        Image.fromarray(tile_rgb).resize((nw, nh), Image.Resampling.BILINEAR),
-                        dtype=np.uint8,
-                    )
-
-            exact_roi = (x0 / float(w_raw), y0 / float(h_raw), x1 / float(w_raw), y1 / float(h_raw))
-            tile_cands = self._segment_rivals(
-                tile_rgb,
-                desired_target=desired_target,
-                roi_uv=exact_roi,
-                downsample=1,
-                min_pixels=4,
-                min_box_uv=0.0025,
-            )
+            tile_cands, exact_roi = self._detect_in_crop_roi(raw_rgb_u8, desired_target, roi)
+            last_roi = exact_roi
             if tile_cands:
                 all_cands.extend(tile_cands)
                 break  # Found distant target — return immediately with this tile
@@ -474,27 +530,82 @@ class KtrClassicCvDetector:
         desired_target: str = "rival_1",
         telemetry_hint_uv: Optional[Tuple[float, float]] = None,
     ) -> DetectionResult:
-        """Run KTR 4.1 full-frame detection with adaptive SAHI tiled search fallback."""
+        """
+        Run KTR 4.1 detection aligned with AI scanning rules:
+          - TRACK/LOCK (<= 22% target): dynamic ROI_ZOOM crop around target center
+          - TRACK/LOCK (> 22% target): FULL frame
+          - SEARCH (no target): 1 Full Frame + N center-out overlapping tiles (default 3x3, 20% overlap)
+        """
         t0 = time.perf_counter()
-        proc = self._preprocess_rgb(rgb_u8)
-        cands = self._segment_rivals(proc, desired_target)
-
+        cands: List[CandidateBox] = []
         scan_mode = "FULL"
         scan_grid = (1, 1)
         scan_tile_idx = -1
         scan_tile_count = 1
         scan_tile_uv = (0.0, 0.0, 1.0, 1.0)
+        tiling_enabled = self.tile_grid[0] > 1 or self.tile_grid[1] > 1
 
-        # Stage 2: If full-frame missed and tiled search is enabled, sweep overlapping high-res tiles!
-        if not cands and (self.tile_grid[0] > 1 or self.tile_grid[1] > 1):
-            cands, scan_tile_idx, scan_tile_uv = self._run_tiled_search(rgb_u8, desired_target)
-            scan_grid = self.tile_grid
-            scan_tile_count = len(self._tile_rois)
-            scan_mode = f"TILE_{scan_grid[0]}X{scan_grid[1]}"
+        # Stage 1 (TRACK/LOCK): Dynamic ROI_ZOOM when target is actively tracked and <= 22% of frame
+        if (
+            tiling_enabled
+            and self._prev_center is not None
+            and (self._prev_target_id == desired_target or desired_target in ("any", ""))
+            and self._prev_max_pct <= self.roi_zoom_max_pct
+        ):
+            est_center = (
+                max(0.0, min(1.0, self._prev_center[0] + self._prev_vel[0])),
+                max(0.0, min(1.0, self._prev_center[1] + self._prev_vel[1])),
+            )
+            roi_uv = build_dynamic_roi_zoom(est_center, self._prev_max_pct)
+            roi_cands, exact_roi = self._detect_in_crop_roi(rgb_u8, desired_target, roi_uv)
+            if roi_cands:
+                cands = roi_cands
+                scan_mode = "ROI_ZOOM"
+                scan_grid = (1, 1)
+                scan_tile_idx = 0
+                scan_tile_count = 1
+                scan_tile_uv = exact_roi
+
+        # Stage 2: Full-frame pass (always runs when >22% target, when ROI_ZOOM missed, or during SEARCH)
+        if not cands:
+            proc = self._preprocess_rgb(rgb_u8)
+            cands = self._segment_rivals(proc, desired_target)
+            if cands:
+                scan_mode = "FULL"
+                scan_grid = (1, 1)
+                scan_tile_idx = -1
+                scan_tile_count = 1
+                scan_tile_uv = (0.0, 0.0, 1.0, 1.0)
+
+        # Stage 3 (SEARCH): 1 Full Frame + N center-out overlapping tiles cycle
+        if not cands and tiling_enabled:
+            n_tiles = len(self._tile_rois)
+            if self.tiles_per_frame > 0 and self.search_include_full and self._search_step == 0:
+                # Full-frame step of the (1 Full + N Tiles) SEARCH cycle
+                self._search_step = 1
+                self._tile_cursor = 0
+                scan_mode = "FULL"
+                scan_grid = self.tile_grid
+                scan_tile_idx = -1
+                scan_tile_count = n_tiles
+                scan_tile_uv = (0.0, 0.0, 1.0, 1.0)
+            else:
+                if self.tiles_per_frame > 0 and self.search_include_full:
+                    self._tile_cursor = (self._search_step - 1) % n_tiles
+                cands, scan_tile_idx, scan_tile_uv = self._run_tiled_search(rgb_u8, desired_target)
+                scan_grid = self.tile_grid
+                scan_tile_count = n_tiles
+                scan_mode = f"TILE_{scan_grid[0]}X{scan_grid[1]}"
+                if self.tiles_per_frame > 0 and self.search_include_full:
+                    if not cands:
+                        next_step = self._search_step + self.tiles_per_frame
+                        self._search_step = 0 if next_step > n_tiles else next_step
 
         if not cands:
             self._streak_frames = 0
             self._prev_center = None
+            self._prev_vel = (0.0, 0.0)
+            self._prev_max_pct = 0.0
             lat_ms = (time.perf_counter() - t0) * 1000.0
             return DetectionResult(
                 detected=False,
@@ -518,6 +629,8 @@ class KtrClassicCvDetector:
                 scan_tile_count=scan_tile_count,
                 scan_tile_uv=scan_tile_uv,
             )
+
+        self._search_step = 0
 
         max_area = max(c.area_norm for c in cands)
         expected_ar = 1.6  # Fixed-wing Talon 1400 typical aspect ratio in rear/quarter view
@@ -561,7 +674,16 @@ class KtrClassicCvDetector:
             self._streak_frames = 1
 
         self._prev_center = (best.cx, best.cy)
+        self._prev_vel = (vx, vy)
+        self._prev_max_pct = best.max_pct
         self._prev_target_id = best.target_class
+
+        # If target exceeds >22% frame threshold, report FULL mode (no ROI_ZOOM needed)
+        if best.max_pct > self.roi_zoom_max_pct and scan_mode == "ROI_ZOOM":
+            scan_mode = "FULL"
+            scan_tile_idx = -1
+            scan_tile_count = 1
+            scan_tile_uv = (0.0, 0.0, 1.0, 1.0)
 
         pred_u = max(0.0, min(1.0, best.cx + self.pred_k * vx))
         pred_v = max(0.0, min(1.0, best.cy + self.pred_k * vy))

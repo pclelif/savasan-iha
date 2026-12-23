@@ -133,23 +133,8 @@ void ATalonLockOnMissionManager::BeginPlay()
 	ApplyMissionRenderQuality();
 	OpenSockets();
 
-	// Ensure L_LockOnTest streams crisp 1280x960 frames when adaptive tiled search is active
-	// (640x480 is too coarse to slice into 9 or 12 tiles for distant UAV detection).
-	if (TileScanMode != ETalonTileScanMode::Off)
-	{
-		if (UWorld* World = GetWorld())
-		{
-			for (TActorIterator<ATalonCameraStreamActor> It(World); It; ++It)
-			{
-				if (It->StreamWidth < 1280 || It->StreamHeight < 960)
-				{
-					It->StreamWidth = 1280;
-					It->StreamHeight = 960;
-				}
-				break;
-			}
-		}
-	}
+	// Preserve ATalonCameraStreamActor's configured stream resolution (default 640x480 @ 25 FPS)
+	// so live PIE frame rates remain smooth; higher 4:3 profiles can still be changed in Details.
 
 	// Initialize continuous airborne dual-aircraft flight at 100 m AGL (starts flying immediately on Play!)
 	// Make both rivals visible in the default preview so the two-aircraft interaction is immediately apparent.
@@ -1178,17 +1163,38 @@ void ATalonLockOnMissionManager::ToggleLiveJsbsimProcess()
 	case ETalonTileScanMode::Grid4x3: TileArg = TEXT("4x3"); break;
 	}
 	const FString Scen = bPreviewRival2Visible ? TEXT("dual_rival_swap --rivals 2 --duration 120") : TEXT("tail_chase --rivals 1 --duration 120");
-	const FString Args = FString::Printf(TEXT("\"%s\" --scenario %s --detector vision --tile-grid %s"), *ScriptPath, *Scen, TileArg);
+	const FString Args = bUseExternalAiDetector
+		? FString::Printf(TEXT("\"%s\" --scenario %s --detector external --external-det-port %d --tile-grid %s --tile-overlap 0.20"), *ScriptPath, *Scen, ExternalAiDetPort, TileArg)
+		: FString::Printf(TEXT("\"%s\" --scenario %s --detector vision --tile-grid %s --tile-overlap 0.20"), *ScriptPath, *Scen, TileArg);
 
 	LiveRunnerProc = FPlatformProcess::CreateProc(*PyExe, *Args, true, true, true, nullptr, 0, *ProjDir, nullptr);
 	if (LiveRunnerProc.IsValid())
 	{
-		LastStatusMessage = TEXT("Started LIVE JSBSim 6-DoF + KTR CV (connecting...)");
+		LastStatusMessage = bUseExternalAiDetector
+			? FString::Printf(TEXT("Started LIVE JSBSim 6-DoF + EXTERNAL AI (listening UDP %d)"), ExternalAiDetPort)
+			: TEXT("Started LIVE JSBSim 6-DoF + KTR CV (connecting...)");
 	}
 	else
 	{
 		LastStatusMessage = TEXT("Could not launch Python — run ./Sim/run_lockon_mission.sh in terminal");
 	}
+}
+
+void ATalonLockOnMissionManager::ToggleDetectorSourceMode()
+{
+	bUseExternalAiDetector = !bUseExternalAiDetector;
+	if (IsLiveJsbsimProcessRunning())
+	{
+		StopLiveJsbsimProcess();
+		ToggleLiveJsbsimProcess();
+	}
+	else
+	{
+		LastStatusMessage = bUseExternalAiDetector
+			? FString::Printf(TEXT("Detector mode: EXTERNAL AI (UDP %d) — press Start JSBSim 6-DoF"), ExternalAiDetPort)
+			: TEXT("Detector mode: BUILT-IN KTR CV");
+	}
+	UpdateUiWidgets();
 }
 
 bool ATalonLockOnMissionManager::GetCameraOpticalTransform(FTransform& OutTransform, double& OutPrewarpHFovDeg) const
@@ -2135,35 +2141,87 @@ void ATalonLockOnMissionManager::Tick(float DeltaSeconds)
 		D.FsmState = bCanLock ? TEXT("LOCK_CANDIDATE") : (D.bDetected ? TEXT("TRACK") : TEXT("SEARCH"));
 		D.JudgeVerdict = TEXT("BUILTIN_PREVIEW_NOT_CV");
 
-		// Adaptive tiled search preview sweep whenever target is not in frame
+		// Adaptive tiled search & ROI_ZOOM preview aligned with AI scanning rules:
+		// - SEARCH: 1 Full Frame + N center-out overlapping tiles (20% overlap)
+		// - TRACK/LOCK (<= 22% target): dynamic ROI_ZOOM around target center
+		// - TRACK/LOCK (> 22% target): FULL frame
 		if (!D.bDetected && TileScanMode != ETalonTileScanMode::Off)
 		{
 			const int32 Cols = (TileScanMode == ETalonTileScanMode::Grid2x2) ? 2 : (TileScanMode == ETalonTileScanMode::Grid4x3 ? 4 : 3);
 			const int32 Rows = (TileScanMode == ETalonTileScanMode::Grid2x2) ? 2 : 3;
 			const int32 Total = Cols * Rows;
+			const int32 CycleSteps = Total + 1; // Step 0 = FULL, Steps 1..Total = center-out tiles
 			PreviewScanAccumSec += static_cast<double>(DeltaSeconds);
 			if (PreviewScanAccumSec >= 0.16)
 			{
 				PreviewScanAccumSec = FMath::Fmod(PreviewScanAccumSec, 0.16);
-				PreviewScanTileIdx = (PreviewScanTileIdx + 1) % Total;
+				PreviewScanTileIdx = (PreviewScanTileIdx + 1) % CycleSteps;
 			}
-			const int32 R = PreviewScanTileIdx / Cols;
-			const int32 C = PreviewScanTileIdx % Cols;
-			constexpr double Ov = 0.16;
-			const double TileW = 1.0 / (Cols - (Cols - 1) * Ov);
-			const double TileH = 1.0 / (Rows - (Rows - 1) * Ov);
-			const double StepU = (Cols > 1) ? ((1.0 - TileW) / (Cols - 1)) : 0.0;
-			const double StepV = (Rows > 1) ? ((1.0 - TileH) / (Rows - 1)) : 0.0;
-			const double U0 = FMath::Clamp(C * StepU, 0.0, 1.0 - TileW);
-			const double V0 = FMath::Clamp(R * StepV, 0.0, 1.0 - TileH);
+			if (PreviewScanTileIdx == 0)
+			{
+				D.ScanMode = TEXT("FULL");
+				D.ScanGridCols = Cols;
+				D.ScanGridRows = Rows;
+				D.ScanTileIdx = -1;
+				D.ScanTileCount = Total;
+				D.ScanTileMinUv = FVector2D::ZeroVector;
+				D.ScanTileMaxUv = FVector2D(1.0, 1.0);
+			}
+			else
+			{
+				constexpr double Ov = 0.20;
+				const double TileW = 1.0 / (Cols - (Cols - 1) * Ov);
+				const double TileH = 1.0 / (Rows - (Rows - 1) * Ov);
+				const double StepU = (Cols > 1) ? ((1.0 - TileW) / (Cols - 1)) : 0.0;
+				const double StepV = (Rows > 1) ? ((1.0 - TileH) / (Rows - 1)) : 0.0;
 
-			D.ScanMode = FString::Printf(TEXT("TILE_%dX%d"), Cols, Rows);
-			D.ScanGridCols = Cols;
-			D.ScanGridRows = Rows;
-			D.ScanTileIdx = PreviewScanTileIdx;
-			D.ScanTileCount = Total;
+				struct FTileOrderEntry { double Dist2; int32 R; int32 C; double U0; double V0; };
+				TArray<FTileOrderEntry> OrderedTiles;
+				OrderedTiles.Reserve(Total);
+				for (int32 r = 0; r < Rows; ++r)
+				{
+					const double V0 = FMath::Clamp(r * StepV, 0.0, 1.0 - TileH);
+					const double Cy = V0 + 0.5 * TileH;
+					for (int32 c = 0; c < Cols; ++c)
+					{
+						const double U0 = FMath::Clamp(c * StepU, 0.0, 1.0 - TileW);
+						const double Cx = U0 + 0.5 * TileW;
+						const double D2 = FMath::Square(Cx - 0.5) + FMath::Square(Cy - 0.5);
+						OrderedTiles.Add({ D2, r, c, U0, V0 });
+					}
+				}
+				OrderedTiles.Sort([](const FTileOrderEntry& A, const FTileOrderEntry& B)
+				{
+					if (!FMath::IsNearlyEqual(A.Dist2, B.Dist2, 1e-6)) return A.Dist2 < B.Dist2;
+					if (A.R != B.R) return A.R < B.R;
+					return A.C < B.C;
+				});
+
+				const int32 TileOrderIdx = FMath::Clamp(PreviewScanTileIdx - 1, 0, Total - 1);
+				const FTileOrderEntry& Entry = OrderedTiles[TileOrderIdx];
+
+				D.ScanMode = FString::Printf(TEXT("TILE_%dX%d"), Cols, Rows);
+				D.ScanGridCols = Cols;
+				D.ScanGridRows = Rows;
+				D.ScanTileIdx = TileOrderIdx;
+				D.ScanTileCount = Total;
+				D.ScanTileMinUv = FVector2D(Entry.U0, Entry.V0);
+				D.ScanTileMaxUv = FVector2D(FMath::Min(1.0, Entry.U0 + TileW), FMath::Min(1.0, Entry.V0 + TileH));
+			}
+		}
+		else if (D.bDetected && TileScanMode != ETalonTileScanMode::Off && ActiveGT.BBoxMaxPct <= 22.0)
+		{
+			const double Span = FMath::Clamp(FMath::Max(2.0, ActiveGT.BBoxMaxPct) * 0.03, 0.30, 0.58);
+			const double Half = 0.5 * Span;
+			const double U0 = FMath::Clamp(ActiveGT.CenterUv.X - Half, 0.0, 1.0 - Span);
+			const double V0 = FMath::Clamp(ActiveGT.CenterUv.Y - Half, 0.0, 1.0 - Span);
+			D.ScanMode = TEXT("ROI_ZOOM");
+			D.ScanGridCols = 1;
+			D.ScanGridRows = 1;
+			D.ScanTileIdx = 0;
+			D.ScanTileCount = 1;
 			D.ScanTileMinUv = FVector2D(U0, V0);
-			D.ScanTileMaxUv = FVector2D(FMath::Min(1.0, U0 + TileW), FMath::Min(1.0, V0 + TileH));
+			D.ScanTileMaxUv = FVector2D(FMath::Min(1.0, U0 + Span), FMath::Min(1.0, V0 + Span));
 		}
 		else
 		{

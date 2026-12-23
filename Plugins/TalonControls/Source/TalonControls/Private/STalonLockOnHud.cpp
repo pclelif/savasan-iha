@@ -74,7 +74,8 @@ int32 STalonLockOnReticleOverlay::OnPaint(
 	const bool bIsLocking = Det.FsmState.Contains(TEXT("LOCK")) || Det.FsmState.Contains(TEXT("PACKET"));
 	const bool bHasTarget = Det.bDetected && (Det.bConnected || Det.DetectorSource == TEXT("BUILTIN_GT_PREVIEW"));
 
-	// 1. Adaptive Tiled Search Grid Overlay (2x2 / 3x3 / 4x3) — ONLY while searching without target
+	// 1. Adaptive Tiled Search Grid Overlay (2x2 / 3x3 / 4x3) during SEARCH, or dynamic ROI_ZOOM during TRACK/LOCK
+	const bool bIsRoiZoom = Det.ScanMode.Contains(TEXT("ROI_ZOOM"));
 	if (!bHasTarget && Mgr && Mgr->IsScanGridVisible() && (Det.ScanGridCols > 1 || Det.ScanGridRows > 1))
 	{
 		const int32 Cols = FMath::Clamp(Det.ScanGridCols, 1, 6);
@@ -92,7 +93,7 @@ int32 STalonLockOnReticleOverlay::OnPaint(
 			DrawRect(0.0f, Y, VW, 1.0f, GridLineCol, LayerId);
 		}
 
-		// Highlight currently scanned overlapping ROI tile
+		// Highlight currently scanned overlapping ROI tile (skip on FULL step when ScanTileIdx < 0)
 		if (Det.ScanTileIdx >= 0 && Det.ScanTileMaxUv.X > Det.ScanTileMinUv.X && Det.ScanTileMaxUv.Y > Det.ScanTileMinUv.Y)
 		{
 			FVector2D TileMinVp = Det.ScanTileMinUv;
@@ -120,6 +121,33 @@ int32 STalonLockOnReticleOverlay::OnPaint(
 				AllottedGeometry.ToPaintGeometry(FVector2f(LSz.X + 4.0f, LSz.Y + 2.0f), FSlateLayoutTransform(FVector2f(Lx, Ly))),
 				ScanLbl, ScanFont, ESlateDrawEffect::None, TalonOsdStyle::Cyan);
 		}
+	}
+	else if (bIsRoiZoom && Mgr && Mgr->IsScanGridVisible() && Det.ScanTileMaxUv.X > Det.ScanTileMinUv.X && Det.ScanTileMaxUv.Y > Det.ScanTileMinUv.Y)
+	{
+		FVector2D RoiMinVp = Det.ScanTileMinUv;
+		FVector2D RoiMaxVp = Det.ScanTileMaxUv;
+		Mgr->MapSensorBoxToViewportUv(Det.ScanTileMinUv, Det.ScanTileMaxUv, RoiMinVp, RoiMaxVp);
+
+		const float RL = FMath::Clamp(static_cast<float>(RoiMinVp.X) * VW, 2.0f, VW - 12.0f);
+		const float RT = FMath::Clamp(static_cast<float>(RoiMinVp.Y) * VH, 2.0f, VH - 12.0f);
+		const float RR = FMath::Clamp(static_cast<float>(RoiMaxVp.X) * VW, RL + 12.0f, VW - 2.0f);
+		const float RB = FMath::Clamp(static_cast<float>(RoiMaxVp.Y) * VH, RT + 12.0f, VH - 2.0f);
+
+		const FLinearColor RoiWash(TalonOsdStyle::Cyan.R, TalonOsdStyle::Cyan.G, TalonOsdStyle::Cyan.B, 0.04f);
+		const FLinearColor RoiEdge(TalonOsdStyle::Cyan.R, TalonOsdStyle::Cyan.G, TalonOsdStyle::Cyan.B, 0.52f);
+		DrawRect(RL, RT, RR - RL, RB - RT, RoiWash, LayerId);
+		DrawCorners(RL, RT, RR, RB, 14.0f, 1.5f, RoiEdge, LayerId + 1);
+
+		const FSlateFontInfo RoiFont = FCoreStyle::GetDefaultFontStyle("Bold", 8);
+		const FString RoiLbl = TEXT("ROI ZOOM");
+		const FVector2D LSz = FontMeasure->Measure(RoiLbl, RoiFont);
+		const float Lx = FMath::Clamp(RL + 6.0f, 6.0f, VW - static_cast<float>(LSz.X) - 10.0f);
+		const float Ly = FMath::Clamp(RT + 6.0f, 44.0f, VH - static_cast<float>(LSz.Y) - 44.0f);
+		DrawRect(Lx - 3.0f, Ly - 1.5f, static_cast<float>(LSz.X) + 6.0f, static_cast<float>(LSz.Y) + 3.0f, FLinearColor(0.03f, 0.04f, 0.06f, 0.58f), LayerId + 1);
+		FSlateDrawElement::MakeText(
+			OutDrawElements, LayerId + 2,
+			AllottedGeometry.ToPaintGeometry(FVector2f(LSz.X + 4.0f, LSz.Y + 2.0f), FSlateLayoutTransform(FVector2f(Lx, Ly))),
+			RoiLbl, RoiFont, ESlateDrawEffect::None, TalonOsdStyle::Cyan);
 	}
 
 	// 2. AV Hit Zone ([25%..75%] x [10%..90%]) — clean broadcast outline + crisp corners
@@ -422,6 +450,13 @@ void STalonLockOnHudPanel::Construct(const FArguments& InArgs)
 						FOnClicked::CreateSP(this, &STalonLockOnHudPanel::OnToggleJsbsimClicked),
 						TAttribute<FSlateColor>::CreateSP(this, &STalonLockOnHudPanel::GetJsbsimBtnColor))
 				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 5)
+				[
+					TalonOsdStyle::MakeDrawerButton(&FlatBtnStyle,
+						TAttribute<FText>::CreateSP(this, &STalonLockOnHudPanel::GetDetectorModeBtnText),
+						FOnClicked::CreateSP(this, &STalonLockOnHudPanel::OnToggleDetectorModeClicked),
+						TAttribute<FSlateColor>::CreateSP(this, &STalonLockOnHudPanel::GetDetectorModeBtnColor))
+				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
 				[
 					SNew(SHorizontalBox)
@@ -720,13 +755,21 @@ FText STalonLockOnHudPanel::GetVisionTagText() const
 	const FTalonDetectorState D = M->GetLatestSnapshot().Detector;
 	if (!D.bDetected && (D.ScanGridCols > 1 || D.ScanGridRows > 1))
 	{
-		return FText::FromString(FString::Printf(TEXT("SCAN %dx%d"), D.ScanGridCols, D.ScanGridRows));
+		return FText::FromString(D.ScanTileIdx < 0
+			? TEXT("SCAN FULL")
+			: FString::Printf(TEXT("SCAN %dx%d"), D.ScanGridCols, D.ScanGridRows));
 	}
-	if (!D.bConnected) return FText::FromString(TEXT("GT"));
-	const TCHAR* Src = D.DetectorSource.Contains(TEXT("oracle"))
-		? TEXT("ORC")
-		: (D.DetectorSource.Contains(TEXT("external")) ? TEXT("AI") : TEXT("CV"));
-	return FText::FromString(FString::Printf(TEXT("%s %.0fms"), Src, D.LatencyMs));
+	const bool bRoi = D.ScanMode.Contains(TEXT("ROI_ZOOM"));
+	if (!D.bConnected)
+	{
+		return FText::FromString(bRoi ? TEXT("GT \u00B7 ROI") : TEXT("GT"));
+	}
+	const bool bIsOracle = D.DetectorSource.Contains(TEXT("oracle"));
+	const bool bIsBuiltinCv = D.DetectorSource.Contains(TEXT("ktr_cv"));
+	const TCHAR* Src = bIsOracle ? TEXT("ORC") : (bIsBuiltinCv ? TEXT("CV") : TEXT("AI"));
+	return FText::FromString(bRoi
+		? FString::Printf(TEXT("%s %.0fms \u00B7 ROI"), Src, D.LatencyMs)
+		: FString::Printf(TEXT("%s %.0fms"), Src, D.LatencyMs));
 }
 
 FSlateColor STalonLockOnHudPanel::GetVisionTagColor() const
@@ -735,7 +778,7 @@ FSlateColor STalonLockOnHudPanel::GetVisionTagColor() const
 	if (!M) return TalonOsdStyle::TextMuted;
 	const FTalonDetectorState D = M->GetLatestSnapshot().Detector;
 	if (!D.bDetected && (D.ScanGridCols > 1 || D.ScanGridRows > 1)) return TalonOsdStyle::Cyan;
-	if (!D.bConnected) return TalonOsdStyle::TextMuted;
+	if (!D.bConnected) return D.ScanMode.Contains(TEXT("ROI_ZOOM")) ? TalonOsdStyle::Cyan : TalonOsdStyle::TextMuted;
 	return D.bDetected ? TalonOsdStyle::Green : TalonOsdStyle::Amber;
 }
 
@@ -764,6 +807,22 @@ FSlateColor STalonLockOnHudPanel::GetJsbsimBtnColor() const
 	const ATalonLockOnMissionManager* M = Manager.Get();
 	return (M && (M->GetLatestSnapshot().bOwnshipConnected || M->IsLiveJsbsimProcessRunning()))
 		? TalonOsdStyle::BtnGreen : TalonOsdStyle::BtnActive;
+}
+
+FText STalonLockOnHudPanel::GetDetectorModeBtnText() const
+{
+	const ATalonLockOnMissionManager* M = Manager.Get();
+	if (M && M->IsExternalAiDetectorMode())
+	{
+		return FText::FromString(FString::Printf(TEXT("Detector: EXT AI (UDP %d)"), M->GetExternalAiDetPort()));
+	}
+	return FText::FromString(TEXT("Detector: KTR CV (Internal)"));
+}
+
+FSlateColor STalonLockOnHudPanel::GetDetectorModeBtnColor() const
+{
+	const ATalonLockOnMissionManager* M = Manager.Get();
+	return (M && M->IsExternalAiDetectorMode()) ? TalonOsdStyle::BtnSelected : TalonOsdStyle::BtnIdle;
 }
 
 FText STalonLockOnHudPanel::GetPauseBtnText() const
@@ -823,6 +882,7 @@ FReply STalonLockOnHudPanel::OnToggleGtCompareClicked() { if (ATalonLockOnMissio
 FReply STalonLockOnHudPanel::OnToggleTrailsClicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->ToggleFlightTrails(); return FReply::Handled(); }
 FReply STalonLockOnHudPanel::OnToggleRival2Clicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->TogglePreviewRival2(); return FReply::Handled(); }
 FReply STalonLockOnHudPanel::OnToggleJsbsimClicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->ToggleLiveJsbsimProcess(); return FReply::Handled(); }
+FReply STalonLockOnHudPanel::OnToggleDetectorModeClicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->ToggleDetectorSourceMode(); return FReply::Handled(); }
 FReply STalonLockOnHudPanel::OnTogglePauseClicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->ToggleStandbyPreviewMotion(); return FReply::Handled(); }
 FReply STalonLockOnHudPanel::OnResetFlightClicked() { if (ATalonLockOnMissionManager* M = Manager.Get()) M->ResetBuiltinFlight(); return FReply::Handled(); }
 FReply STalonLockOnHudPanel::OnCapture4KClicked()   { if (ATalonLockOnMissionManager* M = Manager.Get()) M->CaptureFullResRawSnapshot(); return FReply::Handled(); }

@@ -702,6 +702,89 @@ class CameraVisionWorker(threading.Thread):
                 sock.close()
 
 
+def parse_external_detection_packet(ext: dict, desired_tid: str) -> DetectionResult:
+    """
+    Parse an external AI UDP 5512 JSON packet into a normalized DetectionResult.
+    Tolerates both 'ah_box_uv' and 'bbox_uv', clamps UV bounds into [0..1], and
+    preserves FULL / TILE_3X3 / ROI_ZOOM scan metadata for live HUD display.
+    """
+    ext_grid = ext.get("scan_grid", [1, 1])
+    if isinstance(ext_grid, (list, tuple)) and len(ext_grid) >= 2:
+        sg = (max(1, int(ext_grid[0])), max(1, int(ext_grid[1])))
+    else:
+        sg = (1, 1)
+
+    ext_tuv = ext.get("scan_tile_uv", [0.0, 0.0, 1.0, 1.0])
+    if isinstance(ext_tuv, (list, tuple)) and len(ext_tuv) >= 4:
+        tu0, tv0, tu1, tv1 = [max(0.0, min(1.0, float(x))) for x in ext_tuv[:4]]
+        tuv = (min(tu0, tu1), min(tv0, tv1), max(tu0, tu1), max(tv0, tv1))
+    else:
+        tuv = (0.0, 0.0, 1.0, 1.0)
+
+    default_mode = f"TILE_{sg[0]}X{sg[1]}" if (sg[0] > 1 or sg[1] > 1) else "FULL"
+    smode = str(ext.get("scan_mode", default_mode) or default_mode).strip().upper()
+    stidx = int(ext.get("scan_tile_idx", 0 if smode == "ROI_ZOOM" else -1))
+    stcnt = max(1, int(ext.get("scan_tile_count", sg[0] * sg[1])))
+    src = str(ext.get("detector_source", "external_ai") or "external_ai")
+    lat_ms = float(ext.get("latency_ms", 0.0))
+
+    raw_box = ext.get("ah_box_uv")
+    if not (isinstance(raw_box, (list, tuple)) and len(raw_box) >= 4):
+        raw_box = ext.get("bbox_uv")
+
+    if ext.get("detected") and isinstance(raw_box, (list, tuple)) and len(raw_box) >= 4:
+        bu0, bv0, bu1, bv1 = [max(0.0, min(1.0, float(x))) for x in raw_box[:4]]
+        u0, u1 = (bu0, bu1) if bu0 <= bu1 else (bu1, bu0)
+        v0, v1 = (bv0, bv1) if bv0 <= bv1 else (bv1, bv0)
+        cx, cy = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
+        bw, bh = (u1 - u0) * 100.0, (v1 - v0) * 100.0
+        return DetectionResult(
+            detected=True,
+            detector_source=src,
+            target_id=str(ext.get("target_id", desired_tid) or desired_tid),
+            confidence=max(0.0, min(1.0, float(ext.get("confidence", 0.9)))),
+            latency_ms=lat_ms,
+            ah_box_uv=(u0, v0, u1, v1),
+            center_uv=(cx, cy),
+            predicted_uv=None,
+            vel_uv_per_frame=(0.0, 0.0),
+            err_ex=(cx - 0.5) * 2.0,
+            err_ey=(cy - 0.5) * 2.0,
+            bbox_w_pct=bw,
+            bbox_h_pct=bh,
+            bbox_max_pct=max(bw, bh),
+            candidate_count=1,
+            scan_mode=smode,
+            scan_grid=sg,
+            scan_tile_idx=stidx,
+            scan_tile_count=stcnt,
+            scan_tile_uv=tuv,
+        )
+
+    return DetectionResult(
+        detected=False,
+        detector_source=src,
+        target_id=desired_tid,
+        confidence=0.0,
+        latency_ms=lat_ms,
+        ah_box_uv=(0.0, 0.0, 0.0, 0.0),
+        center_uv=(-1.0, -1.0),
+        predicted_uv=None,
+        vel_uv_per_frame=(0.0, 0.0),
+        err_ex=0.0,
+        err_ey=0.0,
+        bbox_w_pct=0.0,
+        bbox_h_pct=0.0,
+        bbox_max_pct=0.0,
+        candidate_count=0,
+        scan_mode=smode,
+        scan_grid=sg,
+        scan_tile_idx=stidx,
+        scan_tile_count=stcnt,
+        scan_tile_uv=tuv,
+    )
+
+
 class UdpJsonListener(threading.Thread):
     """Generic non-blocking latest-packet UDP JSON receiver thread (GT 5507 / External AI 5512)."""
 
@@ -804,8 +887,13 @@ def run_mission(args) -> str:
     guidance = VisualServoPidGuidance(target_size_pct=8.8)
 
     tile_grid = parse_tile_grid(getattr(args, "tile_grid", "3x3"))
+    tile_overlap = float(getattr(args, "tile_overlap", 0.20))
     tiles_per_frame = int(getattr(args, "tiles_per_frame", 2))
-    detector_cv = KtrClassicCvDetector(tile_grid=tile_grid, tiles_per_frame=tiles_per_frame)
+    detector_cv = KtrClassicCvDetector(
+        tile_grid=tile_grid,
+        tile_overlap=tile_overlap,
+        tiles_per_frame=tiles_per_frame,
+    )
     fsm = LockOnStateMachine(
         required_lock_sec=4.0,
         submit_min_size_pct=args.min_size_pct,
@@ -968,66 +1056,7 @@ def run_mission(args) -> str:
                 elif args.detector == "external" and not args.headless:
                     ext = shared.get("external_det")
                     ext_fresh = isinstance(ext, dict) and (time.perf_counter() - float(shared.get("external_det_wall", -100.0))) < 0.5
-                    if ext_fresh:
-                        ext_grid = ext.get("scan_grid", [1, 1])
-                        sg = (int(ext_grid[0]), int(ext_grid[1])) if isinstance(ext_grid, list) and len(ext_grid) >= 2 else (1, 1)
-                        ext_tuv = ext.get("scan_tile_uv", [0.0, 0.0, 1.0, 1.0])
-                        tuv = tuple(float(x) for x in ext_tuv[:4]) if isinstance(ext_tuv, list) and len(ext_tuv) >= 4 else (0.0, 0.0, 1.0, 1.0)
-                        smode = str(ext.get("scan_mode", f"TILE_{sg[0]}X{sg[1]}" if (sg[0] > 1 or sg[1] > 1) else "FULL"))
-                        stidx = int(ext.get("scan_tile_idx", -1))
-                        stcnt = int(ext.get("scan_tile_count", sg[0] * sg[1]))
-                        if ext.get("detected"):
-                            ah = ext.get("ah_box_uv", [0.0, 0.0, 0.0, 0.0])
-                            u0, v0, u1, v1 = [float(x) for x in ah]
-                            cx, cy = 0.5 * (u0 + u1), 0.5 * (v0 + v1)
-                            bw, bh = (u1 - u0) * 100.0, (v1 - v0) * 100.0
-                            latest_det = DetectionResult(
-                                detected=True,
-                                detector_source=str(ext.get("detector_source", "external_ai")),
-                                target_id=str(ext.get("target_id", desired_tid)),
-                                confidence=float(ext.get("confidence", 0.9)),
-                                latency_ms=float(ext.get("latency_ms", 0.0)),
-                                ah_box_uv=(u0, v0, u1, v1),
-                                center_uv=(cx, cy),
-                                predicted_uv=None,
-                                vel_uv_per_frame=(0.0, 0.0),
-                                err_ex=(cx - 0.5) * 2.0,
-                                err_ey=(cy - 0.5) * 2.0,
-                                bbox_w_pct=bw,
-                                bbox_h_pct=bh,
-                                bbox_max_pct=max(bw, bh),
-                                candidate_count=1,
-                                scan_mode=smode,
-                                scan_grid=sg,
-                                scan_tile_idx=stidx,
-                                scan_tile_count=stcnt,
-                                scan_tile_uv=tuv,
-                            )
-                        else:
-                            latest_det = DetectionResult(
-                                detected=False,
-                                detector_source=str(ext.get("detector_source", "external_ai")),
-                                target_id=desired_tid,
-                                confidence=0.0,
-                                latency_ms=float(ext.get("latency_ms", 0.0)),
-                                ah_box_uv=(0.0, 0.0, 0.0, 0.0),
-                                center_uv=(-1.0, -1.0),
-                                predicted_uv=None,
-                                vel_uv_per_frame=(0.0, 0.0),
-                                err_ex=0.0,
-                                err_ey=0.0,
-                                bbox_w_pct=0.0,
-                                bbox_h_pct=0.0,
-                                bbox_max_pct=0.0,
-                                candidate_count=0,
-                                scan_mode=smode,
-                                scan_grid=sg,
-                                scan_tile_idx=stidx,
-                                scan_tile_count=stcnt,
-                                scan_tile_uv=tuv,
-                            )
-                    else:
-                        latest_det = None
+                    latest_det = parse_external_detection_packet(ext, desired_tid) if ext_fresh else None
                 else:
                     # Explicitly labeled ORACLE_BASELINE (for headless 6-DoF control tests & KTR baseline)
                     if gt_target.get("in_fov") and gt_target.get("bbox_max_pct", 0.0) >= 0.8:
@@ -1343,6 +1372,12 @@ def main():
         choices=("off", "2x2", "3x3", "4x3"),
         default="3x3",
         help="Adaptive SAHI tiled search grid when target is lost/distant (off, 2x2=4, 3x3=9, 4x3=12)",
+    )
+    p.add_argument(
+        "--tile-overlap",
+        type=float,
+        default=0.20,
+        help="Fractional overlap between adjacent search tiles (default 0.20 = 20%%)",
     )
     p.add_argument(
         "--tiles-per-frame",

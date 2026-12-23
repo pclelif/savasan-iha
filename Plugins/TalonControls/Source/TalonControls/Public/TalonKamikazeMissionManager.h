@@ -138,6 +138,8 @@ public:
 
 	// Network & Runtime
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") int32 KamikazeStateRxPort = 5513;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") bool bUseExternalQrDetector = false;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") int32 ExternalQrDetPort = 5514;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Simulation") bool bAutoStartJsbsimOnPlay = true;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Talon|Network") float ConnectionTimeoutSec = 1.8f;
 
@@ -162,6 +164,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ResetMission();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void SelectScenarioPreset(ETalonKamikazeScenarioPreset NewPreset);
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleLiveJsbsimProcess();
+	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") void ToggleDetectorSourceMode();
 	UFUNCTION(BlueprintCallable, Category="Talon|Kamikaze") bool Capture4KRawAndQrLabel();
 
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") ETalonKamikazeCameraMode GetCameraMode() const { return ActiveCameraMode; }
@@ -169,6 +172,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsPreviewMoving() const { return bPreviewMoving; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsToolsDrawerVisible() const { return bShowToolsDrawer; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsLiveJsbsimProcessRunning() const;
+	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") bool IsExternalQrDetectorMode() const { return bUseExternalQrDetector; }
+	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") int32 GetExternalQrDetPort() const { return ExternalQrDetPort; }
 	UFUNCTION(BlueprintPure, Category="Talon|Kamikaze") FTalonKamikazeSnapshot GetLatestSnapshot() const { return LatestSnapshot; }
 	const TArray<FVector>& GetTrailNedPtsM() const { return TrailNedPtsM; }
 
