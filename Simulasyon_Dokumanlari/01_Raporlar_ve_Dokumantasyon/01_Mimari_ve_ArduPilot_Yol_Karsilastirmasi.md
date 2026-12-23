@@ -90,6 +90,5 @@ Simülasyon çıktılarının yanlış yorumlanmaması için bilinen tüm sını
    - Yerleşik `vision_detector.py` (KTR §4.1 klasik HSV + adaptif 4/9/12 parça tarama) sentetik yüksek kontrastlı rakiplerde çalışır; gerçek gökyüzü/bulut/ters ışık koşulları için AI ekibinin eğiteceği modelin (`UDP 5512`) canlı döngüde doğrulanması gerekir.
 4. **Sunucu Paket Gecikmesi (`packet_delay_ms`):**
    - Yerel testlerde hakem/sunucu paketi yerel süreçte oluşturulur; dolayısıyla ölçülen gecikme gerçek yarışma Wi-Fi/telemetri ağı gecikmesini temsil etmez.
-5. **Bilinen Küçük Teknik Notlar:**
-   - `Saved/LockOnMissionBuild/screenshots/LockOn_NoseCam_DualRivals.png` eski bir kurulum koşusundan siyah kare kaldığı için `test_lockon_mission.py` içindeki eski görsel dosya kontrolünü tetiklemektedir; Unreal Editor içinde yeni 4K snapshot alındığında güncellenebilir.
+5. **Açık Entegrasyon Maddesi:**
    - Embedded ekibiyle canlı **ArduPlane SITL ↔ MAVROS ↔ `ros2_unreal_bridge_node.py`** kapalı döngü doğrulaması Etap 4 entegrasyon aşamasında birlikte tamamlanacaktır.

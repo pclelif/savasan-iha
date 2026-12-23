@@ -1,6 +1,12 @@
-# SavasanIHA_SimEngine — Talon 1400 Simülasyon Ortamı (UE 5.7 + JSBSim + ROS 2)
+# SavasanIHA_SimEngine — Talon 1400 Kurulum ve Çalıştırma Rehberi (UE 5.7 + JSBSim + ROS 2)
 
 Talon 1400 sabit kanatlı İHA için **Unreal Engine 5.7**, **JSBSim 6-DoF uçuş dinamiği**, **Sony IMX477 burun kamerası** ve **ROS 2 telemetri/kamera köprüsü** simülasyon projesi.
+
+> **Kaynak Kod Deposu:** Simülasyon kaynak kodları, Unreal Engine projesi ve Python betikleri `SavasanIHA_SimEngine` deposundadır:
+> ```bash
+> git clone https://github.com/pclelif/savasan-iha.git SavasanIHA_SimEngine
+> cd SavasanIHA_SimEngine
+> ```
 
 ---
 
@@ -73,7 +79,7 @@ Sim\setup_venv.bat
 - **`C`**: Hedef takip sahnesinde IMX477 ↔ Chase Cam ↔ Air-to-Air kamera çevrimi; diğer haritalarda burun/Chase geçişi
 - **`SPACE`**: Hedef takip senaryosunu başlat/duraklat; `T` kamera retikülünü/hedef kutusunu, `H` HUD'ı aç/kapat
 
-Hedef takip sahnesinin kilit ölçümü şu anda sahne geometrisinden üretilen ground-truth oracle referansıdır; görüntü algılayıcı sonucu değildir. `pursuit` JSBSim profili de hedefin dünya koordinatlarını `UDP 5507` üzerinden alır ve kamera algısını atlar. Doğruluk sınırları ve sahne kapsamı için [hedef takip notlarına](Docs/TargetTracking/README.md) bakın.
+Hedef takip sahnesinin kilit ölçümü şu anda sahne geometrisinden üretilen ground-truth oracle referansıdır; görüntü algılayıcı sonucu değildir. `pursuit` JSBSim profili de hedefin dünya koordinatlarını `UDP 5507` üzerinden alır ve kamera algısını atlar. Doğruluk sınırları ve sahne kapsamı için `SavasanIHA_SimEngine` deposundaki `Docs/TargetTracking/README.md` dosyasına bakın.
 
 ---
 
@@ -181,19 +187,18 @@ python3 Sim/ros2_unreal_bridge_node.py --ros-args \
   -p camera_transport:=rtp_h264 -p rtp_port:=5600 -p tel_port:=5506
 ```
 - **QGroundControl:** *Settings → Video → UDP h.264 Video Stream*, Port `5600`
-- **VLC:** [Sim/talon_h264_rtp.sdp](Sim/talon_h264_rtp.sdp) *(veya canlı `Saved/talon_h264_rtp.sdp`)* dosyasını açın
+- **VLC:** `SavasanIHA_SimEngine` deposundaki `Sim/talon_h264_rtp.sdp` *(veya canlı `Saved/talon_h264_rtp.sdp`)* dosyasını açın
 - **Eş zamanlı ROS 2 + QGC/VLC:** Unreal'daki `ATalonCameraStreamActor → ExtraRtpTargets` listesine ikinci hedef (örn. `127.0.0.1:5600` veya `192.168.56.101:5601`) ekleyin (tek GPU encode ile iki hedefe yayın yapar)
 - **Eski TCP `5510` yedeği:** `-p camera_transport:=tcp_jpeg -p unreal_host:=192.168.56.1 -p cam_port:=5510`
 
 ---
 
-## Teknik Dokümantasyon
+## İlgili Dokümantasyon (Bu Paket ve Kod Deposu)
 
-- **Kamera & Optik Kalibrasyon:** [Docs/Camera/README.md](Docs/Camera/README.md) · [IMX477_Calibration.yaml](Docs/Camera/IMX477_Calibration.yaml)
-- **Uçuş Dinamiği & JSBSim:** [Docs/FlightDynamics/README.md](Docs/FlightDynamics/README.md) · [Talon1400_JSBSim_XML_Icerik_Rehberi.docx](Docs/FlightDynamics/Talon1400_JSBSim_XML_Icerik_Rehberi.docx)
-- **Koordinatlar, Sensörler & Telemetri:** [Docs/SensorAndTelemetry/README.md](Docs/SensorAndTelemetry/README.md)
-- **Kilitlenme Görevi & AI Ekibi Entegrasyonu:** [Docs/LockOnMission/README.md](Docs/LockOnMission/README.md)
-- **HSS (Yasaklı Bölgeler) & Failsafe Testleri:** [Docs/HssFailsafe/README.md](Docs/HssFailsafe/README.md)
-- **Kamikaze İHA (QR Kod Dalış & Pas Geçme):** [Docs/KamikazeMission/README.md](Docs/KamikazeMission/README.md)
-- **Hedef Takip Sahnesi (Sabit Uçak Referansı):** [Docs/TargetTracking/README.md](Docs/TargetTracking/README.md)
-- **Veri & Varsayım Doğrulama Listesi:** [Docs/talon1400_veri_dogrulama_listesi.md](Docs/talon1400_veri_dogrulama_listesi.md)
+- **Mimari, ArduPilot Yol Karşılaştırması & Bilinen Sınırlar:** [01_Mimari_ve_ArduPilot_Yol_Karsilastirmasi.md](01_Mimari_ve_ArduPilot_Yol_Karsilastirmasi.md)
+- **Tekrarlanabilirlik (Determinizm) Raporu:** [02_Tekrarlanabilirlik_Log_Karsilastirma_Raporu.md](02_Tekrarlanabilirlik_Log_Karsilastirma_Raporu.md)
+- **Veri & Varsayım Doğrulama Listesi:** [03_Talon1400_Veri_Dogrulama_Listesi.md](03_Talon1400_Veri_Dogrulama_Listesi.md)
+- **Koordinatlar, Sensörler & Telemetri (Embedded Ekibi):** [04_Embedded_Ekibi_Arayuz_ve_Koordinat_Rehberi.md](04_Embedded_Ekibi_Arayuz_ve_Koordinat_Rehberi.md)
+- **Kamera & Optik Kalibrasyon:** [05_Kamera_IMX477_Kalibrasyon_Ozeti.md](05_Kamera_IMX477_Kalibrasyon_Ozeti.md) · [05_IMX477_Kalibrasyon.yaml](05_IMX477_Kalibrasyon.yaml)
+- **AI Ekibi Veri & Entegrasyon Rehberi:** [06_AI_Ekibi_Veri_ve_Entegrasyon_Rehberi.md](06_AI_Ekibi_Veri_ve_Entegrasyon_Rehberi.md)
+- **Ayrıntılı Sahne/Modül Dokümanları (`SavasanIHA_SimEngine` deposu):** `Docs/FlightDynamics/README.md`, `Docs/LockOnMission/README.md`, `Docs/HssFailsafe/README.md`, `Docs/KamikazeMission/README.md`, `Docs/TargetTracking/README.md`
